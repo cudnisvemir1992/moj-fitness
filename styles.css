@@ -42,7 +42,7 @@ ul { list-style: none; padding: 0; margin: 2px 0 0; }
 .row { display: flex; align-items: center; gap: 4px; }
 .unit { border-bottom: 1px solid var(--edge); }
 .summary, .pick { display: flex; flex: 1; min-width: 0; gap: 0 7px; text-align: start; padding-inline: 4px; overflow-wrap: anywhere; }
-.summary { align-items: baseline; flex-wrap: wrap; }
+.summary { display: grid; grid-template-columns: minmax(0,1fr); align-content: center; gap: 0; padding-block: 3px; }
 .pick { align-items: center; }
 .pick[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
 .check { display: grid; place-items: center; flex: none; inline-size: 17px; block-size: 17px; border: 1px solid var(--accent); border-radius: 4px; color: var(--accent); font-size: .83rem; line-height: 1; }
