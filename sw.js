@@ -1,6 +1,6 @@
 // Change this version whenever an app-shell asset changes.
 const PREFIX = 'moj-fitness-';
-const CACHE = PREFIX + 'shell-v1';
+const CACHE = PREFIX + 'shell-v2';
 const base = new URL(self.registration.scope);
 const shellFiles = [
   'index.html', 'styles.css', 'app.mjs', 'model.mjs', 'storage.mjs', 'manifest.webmanifest',
