@@ -1,14 +1,14 @@
 :root {
   color-scheme: light dark;
-  --background: light-dark(#f8f4fa,#1b1620);
-  --page: light-dark(#fffcfe,#221b27);
-  --field: light-dark(#fff,#281f30);
-  --tint: light-dark(#f4edf8,#332640);
-  --text: light-dark(#352840,#f8effb);
-  --muted: light-dark(#66546f,#d3c4db);
-  --edge: light-dark(#e9dfed,#53445e);
-  --accent: light-dark(#633e7b,#e4c6f4);
-  --on-accent: light-dark(#fff,#30213b);
+  --background: light-dark(#fff,#0e1723);
+  --page: light-dark(#fff,#142234);
+  --field: light-dark(#fff,#192b40);
+  --tint: light-dark(#eaf4ff,#203a56);
+  --text: light-dark(#182e44,#edf6ff);
+  --muted: light-dark(#475d72,#b8c9db);
+  --edge: light-dark(#c4d8ea,#465c73);
+  --accent: light-dark(#1768a4,#8dccfb);
+  --on-accent: light-dark(#fff,#10273b);
   --error: light-dark(#9b2543,#ffacbd);
   font: 1rem/1.4 system-ui,sans-serif;
   color: var(--text);
@@ -29,7 +29,7 @@ button { min-block-size: 44px; padding: 6px 10px; border: 0; background: none; b
 button:disabled, button[aria-disabled="true"] { color: var(--muted); cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon { display: grid; place-items: center; inline-size: 44px; flex: none; padding: 0; color: var(--accent); font-size: 1.25rem; }
-nav { position: absolute; z-index: 2; inset: calc(100% - 2px) 8px auto auto; width: min(210px, calc(100% - 16px)); padding: 4px; border: 1px solid var(--edge); border-radius: 12px; background: var(--field); box-shadow: 0 6px 14px #21112a24; }
+nav { position: absolute; z-index: 2; inset: calc(100% - 2px) 8px auto auto; width: min(210px, calc(100% - 16px)); padding: 4px; border: 1px solid var(--edge); border-radius: 12px; background: var(--field); box-shadow: 0 6px 14px #10253a24; }
 nav button { display: block; width: 100%; text-align: start; }
 nav button[aria-current] { color: var(--accent); background: var(--tint); }
 main { padding: 10px 12px 12px; }
@@ -86,7 +86,7 @@ textarea, .custom input, select { display: block; inline-size: 100%; min-block-s
 #restore-file, .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #restore-file { display: none; }
 dialog { max-inline-size: min(360px, calc(100vw - 24px)); border: 1px solid var(--edge); border-radius: 12px; background: var(--page); color: var(--text); }
-dialog::backdrop { background: #20142b88; }
+dialog::backdrop { background: #10203488; }
 dialog p { white-space: pre-line; margin-top: 6px; }
 dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 @media (max-width: 330px) {
