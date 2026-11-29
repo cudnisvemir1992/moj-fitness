@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+moj-fitness-backup-*.json
+playwright-report/
+test-results/
+.openai/
+dist/

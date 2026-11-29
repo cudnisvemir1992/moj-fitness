@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A private, offline workout log kept on this device.">
+  <meta name="theme-color" content="#f4edf8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#332640" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Moj fitness</title>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="bar">
+      <h1>Moj fitness</h1>
+      <button type="button" id="menu-toggle" class="icon" aria-label="Menu" aria-controls="menu" aria-expanded="false">☰</button>
+      <nav id="menu" aria-label="Main navigation" hidden>
+        <button type="button" data-page="workout" aria-current="page">Log workout</button>
+        <button type="button" data-page="catalog">Exercise library</button>
+        <button type="button" data-page="history">History</button>
+        <button type="button" data-page="backup">Backup &amp; restore</button>
+      </nav>
+    </header>
+    <div class="feedback" id="feedback" hidden>
+      <p id="message" role="status"></p>
+      <button type="button" id="reload-data" class="soft" hidden>Reload saved data</button>
+    </div>
+    <main id="main" inert>
+      <section id="workout" aria-label="Log workout">
+        <label class="date"><span>Workout date</span><input id="date" type="date" required></label>
+        <section class="today" aria-labelledby="today-title">
+          <div class="heading"><h2 id="today-title">Today's workout</h2><small id="count"></small></div>
+          <p class="muted" id="editing" hidden>Editing saved workout</p>
+          <p class="muted" id="empty-workout">No exercises yet.</p>
+          <ul id="selected" aria-label="Selected exercises"></ul>
+          <button type="button" id="add-exercise" class="soft full" aria-expanded="false" aria-controls="library">+ Add exercise</button>
+        </section>
+        <section id="library" aria-labelledby="library-title" hidden>
+          <div class="heading"><h3 id="library-title">Exercise library</h3><small id="catalog-count"></small></div>
+          <input type="search" id="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
+          <div id="categories"></div>
+          <p class="muted" id="no-match" hidden>No matching exercises.</p>
+          <details class="custom" id="custom">
+            <summary>Add custom exercise</summary>
+            <form id="custom-form">
+              <label>Exercise name<input name="exerciseName" maxlength="80" required autocomplete="off"></label>
+              <label>Category<select name="category" required></select></label>
+              <p id="custom-error" class="error" role="alert" hidden></p>
+              <button type="submit" class="soft">Add custom exercise</button>
+            </form>
+          </details>
+          <button type="button" id="done-adding" class="soft full">Done adding</button>
+        </section>
+        <section class="favorites" aria-labelledby="favorites-title">
+          <h3 id="favorites-title">My exercises</h3>
+          <p class="muted" id="no-pins">Pin favorites with ☆ in the library.</p>
+          <ul id="pins" aria-label="Pinned exercises"></ul>
+        </section>
+        <details id="extras">
+          <summary>Duration &amp; notes <small>Optional</small></summary>
+          <div class="optional">
+            <div id="duration"></div>
+            <label>Notes<textarea id="notes" rows="2" maxlength="4000"></textarea></label>
+          </div>
+        </details>
+        <p id="workout-error" class="error" role="alert" hidden></p>
+        <button type="button" id="save" class="primary full" disabled>Save workout</button>
+        <span class="visually-hidden" id="announcement" role="status"></span>
+      </section>
+
+      <section id="history" aria-labelledby="history-title" hidden>
+        <h2 id="history-title">History</h2>
+        <p id="empty-history" class="muted">No saved workouts yet.</p>
+        <div id="sessions"></div>
+        <button type="button" class="soft back">Back to workout</button>
+      </section>
+
+      <section id="backup" aria-labelledby="backup-title" hidden>
+        <h2 id="backup-title">Backup &amp; restore</h2>
+        <p class="muted">Backups stay with you. Restore replaces the entire saved workout log, including custom exercises and pins.</p>
+        <div class="actions">
+          <button type="button" id="export" class="soft">Export JSON backup</button>
+          <label for="restore-file" class="visually-hidden">JSON backup file</label>
+          <input id="restore-file" type="file" accept=".json,application/json">
+          <button type="button" id="choose-backup" class="soft">Choose JSON backup</button>
+        </div>
+        <p id="backup-error" role="alert" class="error" hidden></p>
+        <button type="button" class="soft back">Back to workout</button>
+      </section>
+    </main>
+    <noscript><p class="feedback">Moj fitness needs JavaScript to access your local workout log.</p></noscript>
+  </div>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-message"></p>
+    <button type="button" id="confirm-export" class="soft" hidden>Export current backup</button>
+    <p id="confirm-error" class="error" role="alert" hidden></p>
+    <form method="dialog" class="actions">
+      <button type="submit" value="cancel" class="soft" autofocus>Cancel</button>
+      <button type="submit" value="yes" id="confirm-yes" class="danger"></button>
+    </form>
+  </dialog>
+</body>
+</html>
