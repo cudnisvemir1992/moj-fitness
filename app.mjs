@@ -116,6 +116,7 @@ function newDraft(date) {
 function exerciseName(id) {
   return entryRows.get(id)?.exercise.name || id;
 }
+const hasMetrics = exercise => exercise.categoryId !== 'cardio';
 function changeDate(date) {
   if (date === draft.date) { show('workout'); return true; }
   if (dirty && !window.confirm('Change the workout date? Unsaved changes to the current workout will be discarded.')) {
@@ -187,11 +188,13 @@ function renderSummary() {
   save.disabled = !count;
   summaryRows.clear();
   byId('selected').replaceChildren(...draft.entries.map((item, index) => {
-    const id = item.exerciseId, name = exerciseName(id);
-    const row = element('li', null, 'unit');
-    const edit = button('', 'summary', 'Edit ' + name + ' in exercise library');
+    const id = item.exerciseId, exercise = entryRows.get(id).exercise, name = exercise.name;
+    const row = element('li', null, 'row unit');
+    const edit = button('', 'summary', (hasMetrics(exercise) ? 'Edit ' : 'Show ') + name + ' in exercise library');
     const text = element('small', draftSummary(item));
+    text.id = 'selected-metrics-' + id;
     text.hidden = !text.textContent;
+    aria(edit, 'describedby', text.id);
     edit.append(element('span', name), text);
     edit.addEventListener('click', () => selectExercise(id, true));
     const remove = button('×', 'icon', 'Remove ' + name);
@@ -229,9 +232,9 @@ function renderPins() {
   const chosen = new Set(draft.entries.map(item => item.exerciseId));
   byId('no-pins').hidden = !!pinned.length;
   byId('pins').replaceChildren(...pinned.map(id => {
-    const name = exerciseName(id), selected = chosen.has(id);
+    const exercise = entryRows.get(id).exercise, name = exercise.name, selected = chosen.has(id);
     const row = element('li', null, 'row');
-    const select = button((selected ? '✓ ' : '+ ') + name, 'pick', (selected ? 'Edit ' : 'Add ') + name);
+    const select = button((selected ? '✓ ' : '+ ') + name, 'pick', (selected ? (hasMetrics(exercise) ? 'Edit ' : 'Show ') : 'Add ') + name);
     const star = button('★', 'icon', 'Unpin ' + name);
     select.addEventListener('click', () => selectExercise(id, true));
     star.addEventListener('click', () => pin(id, 'pins'));
@@ -261,12 +264,15 @@ function buildCatalog() {
       select.addEventListener('click', () => selectExercise(id));
       const star = button('☆', 'icon');
       star.addEventListener('click', () => pin(id, 'catalog'));
-      const editor = element('div', null, 'editor');
-      editor.id = 'editor-' + id;
-      aria(select, 'controls', editor.id);
-      editor.hidden = true;
       row.append(select, star);
-      container.append(row, editor);
+      container.append(row);
+      const editor = hasMetrics(exercise) ? element('div', null, 'editor') : null;
+      if (editor) {
+        editor.id = 'editor-' + id;
+        aria(select, 'controls', editor.id);
+        editor.hidden = true;
+        container.append(editor);
+      }
       section.append(container);
       entryRows.set(id, {exercise, container, select, check, arrow, star, editor});
     }
@@ -278,16 +284,17 @@ function updateCatalog() {
   const chosen = new Map(draft.entries.map(item => [item.exerciseId, item]));
   for (const [id, view] of entryRows) {
     const {exercise, select, check, arrow, star, editor} = view;
-    const item = chosen.get(id), open = expanded === id && !!item;
+    const item = chosen.get(id), open = !!editor && expanded === id && !!item;
     check.textContent = item ? '✓' : '';
-    arrow.textContent = item ? (open ? '⌃' : '⌄') : '';
+    arrow.textContent = editor && item ? (open ? '⌃' : '⌄') : '';
     aria(select, 'pressed', !!item);
-    aria(select, 'expanded', open);
-    aria(select, 'label', (open ? 'Collapse ' : item ? 'Edit ' : 'Add ') + exercise.name);
+    if (editor) aria(select, 'expanded', open);
+    aria(select, 'label', editor ? (open ? 'Collapse ' : item ? 'Edit ' : 'Add ') + exercise.name : exercise.name);
     const pinned = snapshot.data.pinnedIds.includes(id);
     star.textContent = pinned ? '★' : '☆';
     aria(star, 'pressed', pinned);
     aria(star, 'label', (pinned ? 'Unpin ' : 'Pin ') + exercise.name);
+    if (!editor) continue;
     editor.hidden = !open;
     if (open && view.rendered !== item) {
       const fields = element('div', null, 'metrics');
@@ -324,21 +331,24 @@ function filterCatalog() {
   byId('no-match').hidden = !query || total > 0;
 }
 function selectExercise(id, shortcut = false) {
+  const view = entryRows.get(id);
   if (!draft.entries.some(item => item.exerciseId === id)) {
-    draft.entries.push({exerciseId: id, values: ['', '', '']});
+    // Re-adding cardio on the same date must not discard its saved, uneditable metrics.
+    const saved = !view.editor && snapshot.data.workouts.find(workout => workout.date === draft.date)
+      ?.exercises.find(item => item.exerciseId === id);
+    draft.entries.push({exerciseId: id, values: FIELDS.map(spec => fieldText(saved ? saved[spec.key] : null, spec))});
     setDirty(true);
     renderSummary();
     renderPins();
     byId('announcement').textContent = exerciseName(id) + ' added. ' + draft.entries.length + ' selected.';
   }
-  expanded = shortcut || expanded !== id ? id : '';
+  expanded = view.editor && (shortcut || expanded !== id) ? id : '';
   const oldReveal = reveal;
   if (shortcut) { reveal = id; catalogOpen(true); }
   else if (reveal && reveal !== id) reveal = '';
   updateCatalog();
   if (reveal !== oldReveal) filterCatalog();
   if (shortcut) {
-    const view = entryRows.get(id);
     categoryRows.get(view.exercise.categoryId).open = true;
     view.select.focus({preventScroll: true});
     view.container.scrollIntoView({block: 'nearest'});
@@ -493,7 +503,7 @@ save.addEventListener('click', async () => {
       if (value === undefined) {
         selectExercise(item.exerciseId, true);
         inlineMessage('workout-error', 'Check ' + spec.label + ' for ' + exerciseName(item.exerciseId) + ', or leave it blank.');
-        entryRows.get(item.exerciseId).editor.querySelector('input[aria-invalid="true"]')?.focus();
+        entryRows.get(item.exerciseId).editor?.querySelector('input[aria-invalid="true"]')?.focus();
         return;
       }
       result[spec.key] = value;
