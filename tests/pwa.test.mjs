@@ -37,7 +37,7 @@ test('worker refreshes the app shell, serves it offline, and preserves unrelated
   const self = {registration: {scope}, addEventListener: (event, handler) => events.set(event,handler)};
   const caches = {
     open: async name => { opened.push(name); return cache; },
-    keys: async () => ['moj-fitness-shell-v1', 'moj-fitness-shell-v2', 'moj-fitness-old', 'moj-balans-v1', 'moj-ritam-v1'],
+    keys: async () => ['moj-fitness-shell-v1', 'moj-fitness-shell-v2', 'moj-fitness-shell-v3', 'moj-fitness-old', 'moj-balans-v1', 'moj-ritam-v1'],
     delete: async name => deleted.push(name)
   };
   const context = {self,caches,URL,Request,Response,fetch: async () => { throw new Error('synthetic offline'); }};
@@ -49,7 +49,7 @@ test('worker refreshes the app shell, serves it offline, and preserves unrelated
   await wait('install');
   assert.equal(cached.size, 10);
   await wait('activate');
-  assert.deepEqual(deleted, ['moj-fitness-shell-v1', 'moj-fitness-old']);
+  assert.deepEqual(deleted, ['moj-fitness-shell-v1', 'moj-fitness-shell-v2', 'moj-fitness-old']);
   function request(path, mode = 'navigate', method = 'GET') {
     let response;
     events.get('fetch')({request: {url: 'https://example.test' + path, mode, method}, respondWith: result => { response = result; }});
@@ -60,7 +60,14 @@ test('worker refreshes the app shell, serves it offline, and preserves unrelated
   assert.ok(await request('/moj-fitness/app.mjs', 'cors'));
   const css = await request('/moj-fitness/styles.css', 'cors');
   assert.equal(await css.text(), await readFile(file('styles.css'), 'utf8'));
-  assert.deepEqual(new Set(opened), new Set(['moj-fitness-shell-v2']));
+  const offlineManifest = await request('/moj-fitness/manifest.webmanifest', 'cors');
+  const {icons} = await offlineManifest.json();
+  assert.equal(icons.length, 4);
+  for (const {src} of icons) {
+    const icon = await request('/moj-fitness/' + src, 'cors');
+    assert.deepEqual(Buffer.from(await icon.arrayBuffer()), await readFile(file(src)));
+  }
+  assert.deepEqual(new Set(opened), new Set(['moj-fitness-shell-v3']));
   assert.equal(request('/moj-balans/'), undefined);
   assert.equal(request('/moj-fitness/index.html', 'navigate', 'POST'), undefined);
 });
