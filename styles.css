@@ -60,13 +60,15 @@ summary { min-block-size: 44px; padding: 11px 2px; cursor: pointer; }
 summary small { margin-inline-start: 5px; }
 .editor { padding: 3px 0 6px; }
 .editor > p { margin-bottom: 4px; }
-.metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+/* The app is at most 415px wide; three steppers with 44px targets cannot fit. */
+.metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px 8px; }
+.metrics > .metric:last-child { grid-column: 1 / -1; }
 .metric { min-inline-size: 0; }
 .metric label { display: block; margin-bottom: 3px; color: var(--muted); font-size: .875rem; }
-.stepper { display: grid; grid-template-columns: minmax(24px,.9fr) minmax(0,1.2fr) minmax(24px,.9fr); border: 1px solid var(--edge); border-radius: 9px; background: var(--field); }
+.stepper { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; border: 1px solid var(--edge); border-radius: 9px; background: var(--field); }
 .stepper input { display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 44px; padding: 0; border: 0; border-radius: 4px; background: var(--field); text-align: center; font-variant-numeric: tabular-nums; }
 .stepper input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--error); }
-.stepper button { display: grid; place-items: center; min-inline-size: 0; padding: 0; color: var(--accent); font-size: 1.06rem; line-height: 1; }
+.stepper button { display: grid; place-items: center; min-inline-size: 44px; min-block-size: 44px; padding: 0; color: var(--accent); font-size: 1.06rem; line-height: 1; }
 .stepper button[aria-disabled="true"] { color: var(--muted); opacity: .65; }
 .duration { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; padding-block: 2px; }
 .duration .stepper { grid-template-columns: 44px minmax(50px,74px) 44px; }
@@ -89,7 +91,3 @@ dialog { max-inline-size: min(360px, calc(100vw - 24px)); border: 1px solid var(
 dialog::backdrop { background: #10203488; }
 dialog p { white-space: pre-line; margin-top: 6px; }
 dialog .actions { justify-content: flex-end; margin-bottom: 0; }
-@media (max-width: 330px) {
-  .metrics { gap: 3px; }
-  .metric label { white-space: nowrap; }
-}
