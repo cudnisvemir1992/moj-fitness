@@ -158,6 +158,20 @@ class BrowserTests(unittest.TestCase):
         self.assert_layout(width)
         self.page.screenshot(path=str(RESULTS / f"{screen}-{width}.png"), full_page=True, animations="disabled")
 
+    def assert_hip_catalog_rows(self):
+        # Assert what Chromium actually renders, paired with the action's ID.
+        rows = self.page.locator("#catalog-list .catalog-row").evaluate_all("""rows =>
+            rows.map(row => ({
+                name: row.querySelector('span').textContent,
+                id: row.querySelector('button').dataset.exerciseId
+            })).filter(row => row.id.startsWith('hip-') || row.name.startsWith('Hip '))""")
+        self.assertEqual(rows, [
+            {"name": "Hip Abductor", "id": "hip-abductor"},
+            {"name": "Hip Adductor", "id": "hip-adductor"},
+        ])
+        expect(self.page.get_by_text("Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_text("Hip Adductor", exact=True)).to_be_visible()
+
     def layout(self, width):
         self.open(width)
         self.seed({
@@ -214,6 +228,7 @@ class BrowserTests(unittest.TestCase):
         self.page.locator("#extras summary").click()
         self.screenshot("workout", width)
         self.menu("catalog")
+        self.assert_hip_catalog_rows()
         self.screenshot("catalog", width)
         self.assertEqual(self.snapshot(), before)
 
@@ -419,6 +434,42 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(saved["data"]["workouts"],[])
         self.assertEqual(len(saved["data"]["customExercises"]),1)
         self.assertEqual(saved["data"]["pinnedIds"],[])
+
+    def test_hip_exercises_have_distinct_rendered_names_and_saved_ids(self):
+        self.open(390)
+        self.menu("catalog")
+        self.assert_hip_catalog_rows()
+        # Prove both buttons use independent IDs, not just distinct labels.
+        self.page.get_by_role("button", name="Pin Hip Abductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Unpin Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Pin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-abductor"])
+        self.screenshot("catalog-hip-verified", 390)
+        self.page.get_by_role("button", name="Pin Hip Adductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Unpin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-abductor", "hip-adductor"])
+        self.page.get_by_role("button", name="Unpin Hip Abductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Pin Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Unpin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-adductor"])
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        # Search, select, and confirm each exercise separately. Their distinct
+        # synthetic weights must follow the original ID into IndexedDB.
+        for name, value in [("Hip Abductor", "25"), ("Hip Adductor", "30")]:
+            metrics = self.select_exercise(name)
+            expect(self.page.locator("#exercise-title")).to_have_text(name)
+            metrics.locator("input").nth(2).fill(value)
+            self.confirm_exercise()
+        self.assertEqual(self.snapshot()["data"]["workouts"], [])
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        saved = self.snapshot()["data"]
+        self.assertEqual(saved["pinnedIds"], ["hip-adductor"])
+        self.assertEqual(saved["workouts"][0]["exercises"], [
+            {"exerciseId": "hip-abductor", "sets": None, "reps": None, "weightKg": "25"},
+            {"exerciseId": "hip-adductor", "sets": None, "reps": None, "weightKg": "30"},
+        ])
 
     def test_pending_new_editor_survives_midnight(self):
         self.open()
