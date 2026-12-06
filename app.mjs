@@ -15,6 +15,7 @@ const pages = ['workout', 'editor', 'add', 'catalog', 'history', 'backup'];
 let db, snapshot, draft, ready = false, busy = false, dirty = false;
 let followsToday = true, pendingDelete = false;
 let editSession = null, chosenId = '', catalogCategory = CATEGORIES[0].id, nextId = 0;
+let addMode = 'favorites', addCategory = CATEGORIES[0].id;
 
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -332,13 +333,36 @@ function includesQuery(exercise, query) {
   const category = CATEGORIES.find(item => item.id === exercise.categoryId);
   return (exercise.name + ' ' + category.name).toLowerCase().includes(query);
 }
+function renderCategoryControls(container, active, onSelect) {
+  const group = byId(container);
+  const focused = group.contains(document.activeElement);
+  group.replaceChildren(...CATEGORIES.map(category => {
+    const control = button(category.name, 'category-chip');
+    aria(control, 'pressed', category.id === active);
+    control.addEventListener('click', () => onSelect(category.id));
+    return control;
+  }));
+  if (focused) group.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+}
 function renderChoices() {
   const all = allExercises(snapshot.data);
   const query = byId('search').value.trim().toLowerCase();
   const included = new Set(draft.entries.map(item => item.exerciseId));
   const favorites = snapshot.data.pinnedIds.map(id => all.find(item => item.id === id)).filter(Boolean);
-  const list = query ? all.filter(ex => includesQuery(ex, query)) : favorites;
-  byId('choices-title').textContent = query ? 'Search results' : 'Favorites';
+  const browse = addMode === 'all';
+  const list = query ? all.filter(ex => includesQuery(ex, query))
+    : browse ? all.filter(ex => ex.categoryId === addCategory) : favorites;
+  aria(byId('add-favorites'), 'pressed', !browse);
+  aria(byId('add-all'), 'pressed', browse);
+  byId('add-categories').hidden = !browse || !!query;
+  if (browse && !query) renderCategoryControls('add-categories', addCategory, id => {
+    addCategory = id;
+    renderChoices();
+  });
+  const title = byId('choices-title');
+  title.textContent = query ? 'Search results' : browse
+    ? CATEGORIES.find(category => category.id === addCategory).name : 'Favorites';
+  title.classList.toggle('visually-hidden', !query);
   if (!list.some(exercise => exercise.id === chosenId && !included.has(chosenId))) chosenId = '';
   const rows = list.map(exercise => {
     const row = element('li');
@@ -356,23 +380,24 @@ function renderChoices() {
     return row;
   });
   byId('choices').replaceChildren(...rows);
-  inlineMessage('no-match', list.length ? '' : query ? 'No matching exercises.' : 'No favorite exercises yet.');
+  inlineMessage('no-match', list.length ? '' : query ? 'No matching exercises.' :
+    browse ? 'No exercises in this category.' : 'No favorite exercises yet.');
   byId('add-confirm').disabled = !chosenId;
 }
 function beginAdd() {
   chosenId = '';
+  addMode = 'favorites';
+  addCategory = CATEGORIES[0].id;
   byId('search').value = '';
   go('add');
 }
 function renderCatalog() {
   const query = byId('catalog-search').value.trim().toLowerCase();
-  const filters = CATEGORIES.map(category => {
-    const control = button(category.name, 'category-chip');
-    aria(control, 'pressed', category.id === catalogCategory);
-    control.addEventListener('click', () => { catalogCategory = category.id; byId('catalog-search').value = ''; renderCatalog(); });
-    return control;
+  renderCategoryControls('categories', catalogCategory, id => {
+    catalogCategory = id;
+    byId('catalog-search').value = '';
+    renderCatalog();
   });
-  byId('categories').replaceChildren(...filters);
   const list = allExercises(snapshot.data).filter(ex => query ? includesQuery(ex, query) : ex.categoryId === catalogCategory);
   byId('catalog-list').replaceChildren(...list.map(exercise => {
     const row = element('li', null, 'catalog-row');
@@ -560,7 +585,8 @@ byId('search').addEventListener('input', renderChoices);
 byId('catalog-search').addEventListener('input', renderCatalog);
 addButton.addEventListener('click', beginAdd);
 byId('add-confirm').addEventListener('click', () => { if (chosenId) openEditor(chosenId, true); });
-byId('view-catalog').addEventListener('click', () => go('catalog'));
+byId('add-favorites').addEventListener('click', () => { addMode = 'favorites'; renderChoices(); });
+byId('add-all').addEventListener('click', () => { addMode = 'all'; renderChoices(); });
 byId('confirm-exercise').addEventListener('click', confirmExercise);
 byId('cancel-exercise').addEventListener('click', () => {
   if (!editSession) return;

@@ -73,13 +73,17 @@
       <section id="add" aria-label="Add exercise" class="screen" hidden>
         <div class="screen-content">
           <input type="search" id="search" placeholder="Search exercises…" aria-label="Search exercises to add" autocomplete="off">
-          <h2 id="choices-title">Favorites</h2>
+          <div class="picker-modes" role="group" aria-label="Exercise selection">
+            <button type="button" id="add-favorites" aria-pressed="true">Favorites</button>
+            <button type="button" id="add-all" aria-pressed="false">All exercises</button>
+          </div>
+          <div id="add-categories" class="categories" role="group" aria-label="Filter exercises by category" hidden></div>
+          <h2 id="choices-title" class="visually-hidden">Favorites</h2>
           <p id="no-match" class="muted" hidden></p>
           <ul id="choices" aria-label="Choose an exercise"></ul>
         </div>
         <div class="screen-actions">
           <button type="button" id="add-confirm" class="primary full" disabled>Add to workout</button>
-          <button type="button" id="view-catalog" class="link full">Browse all exercises ›</button>
           <div id="add-custom-slot"></div>
         </div>
       </section>
