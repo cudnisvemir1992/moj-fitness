@@ -51,6 +51,9 @@
         </div>
         <p id="workout-error" class="error" role="alert" hidden></p>
         <button type="button" id="save" class="primary full" disabled>Save workout</button>
+        <div id="delete-workout-section" class="delete-workout-section" hidden>
+          <button type="button" id="delete-workout" class="danger full">Delete workout</button>
+        </div>
       </section>
       <section id="editor" aria-label="Edit exercise" class="screen" hidden>
         <div class="screen-content">
@@ -76,7 +79,8 @@
         </div>
         <div class="screen-actions">
           <button type="button" id="add-confirm" class="primary full" disabled>Add to workout</button>
-          <button type="button" id="view-catalog" class="link full">View full exercise catalog ›</button>
+          <button type="button" id="view-catalog" class="link full">Browse all exercises ›</button>
+          <div id="add-custom-slot"></div>
         </div>
       </section>
       <section id="catalog" aria-label="Exercise catalog" class="screen" hidden>
@@ -86,8 +90,9 @@
           <ul id="catalog-list" aria-label="Catalog exercises"></ul>
           <p id="catalog-empty" class="muted" hidden>No matching exercises.</p>
         </div>
+        <div id="catalog-custom-slot">
         <details class="custom" id="custom">
-          <summary>＋ Custom exercise</summary>
+          <summary>＋ Add custom exercise</summary>
           <form id="custom-form">
             <label>Exercise name<input name="exerciseName" maxlength="80" required autocomplete="off"></label>
             <label>Category<select name="category" required></select></label>
@@ -95,6 +100,7 @@
             <button type="submit" class="primary full">Add custom exercise</button>
           </form>
         </details>
+        </div>
       </section>
       <section id="history" aria-labelledby="history-title" hidden>
         <h2 id="history-title">History</h2>

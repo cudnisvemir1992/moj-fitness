@@ -182,6 +182,11 @@ class BrowserTests(unittest.TestCase):
         self.page.locator("#add-exercise").click()
         self.page.get_by_role("button", name="Select Leg Press", exact=True).click()
         self.screenshot("add", width)
+        self.page.locator("#custom summary").click()
+        self.page.locator('#custom-form input[name="exerciseName"]').fill("Synthetic example")
+        self.screenshot("add-custom", width)
+        self.page.locator('#custom-form input[name="exerciseName"]').fill("")
+        self.page.locator("#custom summary").click()
         self.page.locator("#add-confirm").click()
         expect(self.page.locator("#editor")).to_be_visible()
         expect(self.page.locator("#last-logged")).to_contain_text("100 kg")
@@ -216,11 +221,17 @@ class BrowserTests(unittest.TestCase):
         self.screenshot("editor", width)
         self.confirm_exercise()
         self.select_exercise("Lat Pulldown")
-        for i,value in enumerate(("3","10","25")):
+        for i,value in enumerate(("2","12","")):
             self.page.locator("#metrics input").nth(i).fill(value)
         self.confirm_exercise()
         self.select_exercise("Treadmill")
         expect(self.page.locator("#metrics input")).to_have_count(0)
+        self.confirm_exercise()
+        self.select_exercise("Dead Bug")
+        self.confirm_exercise()
+        shoulder = self.select_exercise("Dumbbell Shoulder Press")
+        for i,value in enumerate(("1","3","5")):
+            shoulder.locator("input").nth(i).fill(value)
         self.confirm_exercise()
         # Duration belongs to the full workout, not an individual cardio exercise.
         self.page.locator("#extras summary").click()
@@ -231,6 +242,19 @@ class BrowserTests(unittest.TestCase):
         self.assert_hip_catalog_rows()
         self.screenshot("catalog", width)
         self.assertEqual(self.snapshot(), before)
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#notes").fill("Synthetic workout note.\nSecond line of the note.")
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        expect(self.page.locator("#sessions details[open] .history-notes")).to_be_visible()
+        self.screenshot("history-notes", width)
+        self.page.locator("#sessions details[open]").get_by_role("button", name="Edit workout").click()
+        expect(self.page.locator("#save")).to_have_text("Save changes")
+        expect(self.page.locator("#delete-workout")).to_be_visible()
+        self.screenshot("edit-workout", width)
 
     def test_layout_320(self):
         self.layout(320)
@@ -335,7 +359,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v6", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -534,10 +558,10 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#backup-error")).to_be_visible()
         self.assertEqual(self.snapshot()["data"],after)
 
-    def test_cache_update_waits_for_old_client_and_keeps_data(self):
-        # Serve the actual previously deployed v5 app and worker, then switch
-        # the same local origin to v6. The only record is a synthetic fixture.
-        baseline="0abb0a5cfc8af7c48c6dbed185a0f682e817067c"
+    def verify_cache_upgrade(self, baseline, old_version):
+        # Serve the team's actual deployed older app, then update the same
+        # local origin to v7. The only record is a synthetic fixture.
+        old_cache=f"moj-fitness-shell-v{old_version}"
         files=["index.html","styles.css","app.mjs","model.mjs","storage.mjs","manifest.webmanifest","sw.js",
                "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-192.png","icons/icon-maskable-512.png"]
         Handler.legacy_files={name:subprocess.check_output(["git","show",baseline+":"+name],cwd=ROOT) for name in files}
@@ -546,42 +570,56 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
         self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v5",self.page.evaluate("caches.keys()"))
-        # Use the original v5 UI to save a real synthetic workout.
-        self.page.locator("#add-exercise").click()
-        self.page.locator("#search").fill("Leg Press")
-        self.page.get_by_role("button",name="Add Leg Press",exact=True).click()
-        self.page.locator("#editor-leg-press .metrics input").nth(2).fill("122,5")
+        self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
+        # Use the original UI of each baseline, not synthesized saved storage.
+        if old_version == 5:
+            self.page.locator("#add-exercise").click()
+            self.page.locator("#search").fill("Leg Press")
+            self.page.get_by_role("button",name="Add Leg Press",exact=True).click()
+            self.page.locator("#editor-leg-press .metrics input").nth(2).fill("122,5")
+        else:
+            self.add_leg_press().locator("input").nth(2).fill("122,5")
+            self.confirm_exercise()
         self.page.locator("#save").click()
         expect(self.page.locator("#history")).to_be_visible()
         saved=self.snapshot()
         Handler.legacy_files=None
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
-        self.assertIn("moj-fitness-shell-v5",self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v6",self.page.evaluate("caches.keys()"))
-        expect(self.page.locator("#library")).to_have_count(1)
+        self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7",self.page.evaluate("caches.keys()"))
+        if old_version == 5:
+            expect(self.page.locator("#library")).to_have_count(1)
+        else:
+            expect(self.page.locator("#delete-workout")).to_have_count(0)
         self.assertEqual(self.snapshot(),saved)
         new_worker=self.context.service_workers[-1]
         self.page.close()
-        new_worker.evaluate("""async () => {
+        new_worker.evaluate("""async oldCache => {
             for(let i=0;i<100;i++){
-                if(!(await caches.keys()).includes('moj-fitness-shell-v5')) return true;
+                if(!(await caches.keys()).includes(oldCache)) return true;
                 await new Promise(r=>setTimeout(r,100));
             }
-            throw new Error('v6 activation did not finish');
-        }""")
+            throw new Error('v7 activation did not finish');
+        }""", old_cache)
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
         self.clock(2030,1,31,23,58)
         self.page.goto(self.url)
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         expect(self.page.locator("#add-confirm")).to_have_count(1)
+        expect(self.page.locator("#delete-workout")).to_be_visible()
         self.assertEqual(self.snapshot(),saved)
         self.context.set_offline(True)
         self.page.reload()
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         self.assertEqual(self.snapshot(),saved)
+
+    def test_cache_update_waits_for_old_client_and_keeps_data(self):
+        self.verify_cache_upgrade("0abb0a5cfc8af7c48c6dbed185a0f682e817067c", 5)
+
+    def test_upgrade_from_v6_keeps_data(self):
+        self.verify_cache_upgrade("1c0ba14bc97239e170d0a3d06a1dec1565970da7", 6)
 
     def test_stale_tab_save_does_not_overwrite_data_or_draft(self):
         self.open()
@@ -601,6 +639,227 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#workout")).to_be_visible()
         self.assertEqual(self.snapshot()["data"]["workouts"],[])
         self.assertEqual(self.snapshot()["data"]["pinnedIds"],["leg-extension"])
+
+    def test_compact_cards_hide_empty_values_and_keep_entered_summary(self):
+        self.open(320)
+        for name in ("Dead Bug", "Treadmill"):
+            self.select_exercise(name)
+            self.confirm_exercise()
+        for name, values in [("Lat Pulldown", ("2","12","")), ("Dumbbell Shoulder Press", ("1","3","5"))]:
+            inputs = self.select_exercise(name).locator("input")
+            for i, value in enumerate(values):
+                inputs.nth(i).fill(value)
+            self.confirm_exercise()
+        cards = self.page.locator("#selected .workout-card")
+        expect(cards).to_have_count(4)
+        for i, name in enumerate(("Dead Bug","Treadmill")):
+            expect(cards.nth(i).locator(".card-copy")).to_have_text(name)
+            expect(cards.nth(i).locator("small")).to_have_count(0)
+            self.assertLessEqual(cards.nth(i).bounding_box()["height"], 56)
+        expect(cards.nth(2).locator("small")).to_have_text("2 × 12")
+        expect(cards.nth(3).locator("small")).to_have_text("1 × 3 · 5 kg")
+        for i in (2,3):
+            self.assertGreater(cards.nth(i).bounding_box()["height"], cards.nth(0).bounding_box()["height"])
+        self.assert_layout(320)
+        self.assertEqual(self.snapshot()["revision"],0)
+        expect(self.page.locator("#delete-workout")).to_be_hidden()
+
+    def test_favorites_excludes_recent_but_search_includes_every_exercise(self):
+        self.open()
+        self.seed({
+            "workouts":[{"date":"2030-01-30","durationMinutes":45,"notes":"",
+                "exercises":[{"exerciseId":"lat-pulldown","sets":2,"reps":12,"weightKg":None}]}],
+            "customExercises":[],"pinnedIds":[]})
+        before=self.snapshot()
+        self.page.locator("#add-exercise").click()
+        expect(self.page.locator("#choices-title")).to_have_text("Favorites")
+        expect(self.page.locator("#no-match")).to_have_text("No favorite exercises yet.")
+        expect(self.page.locator("#choices li")).to_have_count(0)
+        self.page.locator("#view-catalog").click()
+        self.page.get_by_role("button",name="Pin Leg Press",exact=True).click()
+        expect(self.page.get_by_role("button",name="Unpin Leg Press",exact=True)).to_be_visible()
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#choices li")).to_have_count(1)
+        expect(self.page.get_by_role("button",name="Select Leg Press",exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button",name="Select Lat Pulldown",exact=True)).to_have_count(0)
+        self.page.locator("#search").fill("Lat Pulldown")
+        expect(self.page.locator("#choices-title")).to_have_text("Search results")
+        self.page.get_by_role("button",name="Select Lat Pulldown",exact=True).click()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.assertEqual(self.snapshot()["data"]["workouts"],before["data"]["workouts"])
+        self.page.locator("#add-confirm").click()
+        self.confirm_exercise()
+        self.page.locator("#add-exercise").click()
+        self.page.locator("#search").fill("Lat Pulldown")
+        expect(self.page.get_by_role("button",name="Select Lat Pulldown (already added)",exact=True)).to_be_disabled()
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        self.assertEqual(self.snapshot()["data"]["workouts"],before["data"]["workouts"])
+
+    def test_add_custom_from_add_screen_requires_explicit_confirmation(self):
+        self.open()
+        self.page.locator("#add-exercise").click()
+        expect(self.page.locator("#add #custom")).to_be_visible()
+        expect(self.page.locator("#custom-form")).to_have_count(1)
+        self.page.locator("#custom summary").click()
+        form=self.page.locator("#custom-form")
+        form.locator('input[name="exerciseName"]').fill("Synthetic new custom")
+        form.locator('select[name="category"]').select_option("legs")
+        form.locator("button[type=submit]").click()
+        expect(self.page.locator("#search")).to_have_value("Synthetic new custom")
+        expect(self.page.locator("#custom")).not_to_have_attribute("open","")
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        snapshot=self.snapshot()
+        self.assertEqual(snapshot["data"]["workouts"],[])
+        self.assertEqual(len(snapshot["data"]["customExercises"]),1)
+        custom=snapshot["data"]["customExercises"][0]
+        self.page.get_by_role("button",name="Select Synthetic new custom",exact=True).click()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#exercise-title")).to_have_text("Synthetic new custom")
+        self.confirm_exercise()
+        expect(self.page.locator("#selected .card-copy")).to_have_text("Synthetic new custom")
+        self.assertEqual(self.snapshot(),snapshot)
+        self.menu("catalog")
+        expect(self.page.locator("#catalog #custom")).to_be_visible()
+        expect(self.page.locator("#custom-form")).to_have_count(1)
+        expect(self.page.get_by_role("button",name="Pin Synthetic new custom",exact=True)).to_be_visible()
+        self.page.locator("#nav-back").click()
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["workouts"][0]["exercises"],
+                         [{"exerciseId":custom["id"],"sets":None,"reps":None,"weightKg":None}])
+
+    def deletion_fixture(self):
+        return {"workouts":[
+            {"date":"2030-01-20","durationMinutes":60,"notes":"Synthetic historical note.\nSecond line.  Two spaces.",
+             "exercises":[{"exerciseId":"leg-press","sets":3,"reps":12,"weightKg":"100"}]},
+            {"date":"2030-01-19","durationMinutes":None,"notes":"",
+             "exercises":[{"exerciseId":"dead-bug","sets":None,"reps":None,"weightKg":None}]}],
+            "customExercises":[{"id":"custom-00000000-0000-4000-8000-000000000001","name":"Synthetic retained custom","categoryId":"legs"}],
+            "pinnedIds":["leg-press","custom-00000000-0000-4000-8000-000000000001"]}
+
+    def open_delete_target(self):
+        self.seed(self.deletion_fixture())
+        expect(self.page.locator("#delete-workout")).to_be_hidden()
+        self.menu("history")
+        expect(self.page.locator("#history button").filter(has_text="Delete workout")).to_have_count(0)
+        session=self.page.locator("#sessions .session").first
+        session.locator("summary").click()
+        session.get_by_role("button",name="Edit workout",exact=True).click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.selected_date("2030-01-20")
+        expect(self.page.locator("#save")).to_have_text("Save changes")
+        expect(self.page.locator("#delete-workout")).to_be_visible()
+
+    def test_history_notes_are_separate_and_duration_is_preserved(self):
+        self.open()
+        data=self.deletion_fixture()
+        self.seed(data)
+        self.menu("history")
+        sessions=self.page.locator("#sessions .session")
+        expect(sessions).to_have_count(2)
+        sessions.first.locator("summary").click()
+        notes=sessions.first.locator(".history-notes")
+        expect(notes.locator("h3")).to_have_text("Notes")
+        self.assertEqual(notes.locator("p").text_content(),data["workouts"][0]["notes"])
+        self.assertEqual(notes.locator("p").evaluate("node => getComputedStyle(node).whiteSpace"),"pre-wrap")
+        self.assertTrue(notes.evaluate("node => node.previousElementSibling.tagName === 'UL'"))
+        expect(sessions.first.locator("summary")).to_contain_text("60 min")
+        expect(sessions.first.locator("li")).to_have_count(1)
+        sessions.nth(1).locator("summary").click()
+        expect(sessions.nth(1).locator(".history-notes")).to_have_count(0)
+        expect(self.page.locator("#history button").filter(has_text="Delete workout")).to_have_count(0)
+        self.assertEqual(self.snapshot()["data"],data)
+
+    def test_delete_requires_confirmation_cancels_and_deletes_only_selected_saved_workout(self):
+        self.open()
+        self.open_delete_target()
+        before=self.snapshot()
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).click()
+        expect(self.page.locator("#delete-workout")).to_be_hidden()
+        self.page.locator("#cancel-exercise").click()
+        expect(self.page.locator("#delete-workout")).to_be_visible()
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#notes").fill("Unsaved synthetic note")
+        self.page.locator("#delete-workout").click()
+        expect(self.page.locator("#confirm-title")).to_have_text("Delete workout?")
+        expected_date=self.page.evaluate("async () => (await import('./model.mjs')).displayDate('2030-01-20')")
+        expect(self.page.locator("#confirm-message")).to_contain_text(expected_date)
+        expect(self.page.locator("#confirm-message")).to_contain_text("Permanently")
+        expect(self.page.locator("#confirm-message")).to_contain_text("Unsaved changes")
+        expect(self.page.locator("#confirm-yes")).to_have_text("Delete workout")
+        self.page.locator("#confirm button[value=cancel]").click()
+        expect(self.page.locator("#confirm")).to_be_hidden()
+        self.assertEqual(self.snapshot(),before)
+        expect(self.page.locator("#notes")).to_have_value("Unsaved synthetic note")
+        self.page.locator("#delete-workout").click()
+        expect(self.page.locator("#confirm")).to_be_visible()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        expect(self.page.locator("#message")).to_have_text("Workout deleted.")
+        after=self.snapshot()
+        self.assertEqual(after["revision"],before["revision"]+1)
+        self.assertEqual(after["data"],{**before["data"],"workouts":[before["data"]["workouts"][1]]})
+        expect(self.page.locator("#sessions .session")).to_have_count(1)
+        self.back_from_history()
+        expect(self.page.locator("#delete-workout")).to_be_hidden()
+        expect(self.page.locator("#save")).to_have_text("Save workout")
+
+    def test_delete_aborted_indexeddb_transaction_keeps_record_and_draft(self):
+        self.open()
+        self.open_delete_target()
+        before=self.snapshot()
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#notes").fill("Synthetic draft retained after failed delete")
+        # Abort a real IndexedDB readwrite transaction after its put is queued.
+        # The test uses only this isolated browser's synthetic fixture.
+        self.page.evaluate("""() => {
+            const original = IDBObjectStore.prototype.put;
+            window.deleteAbortCount = 0;
+            IDBObjectStore.prototype.put = function(value, key) {
+                const request = original.call(this, value, key);
+                if (key === 'snapshot' && value.data.workouts.length === 1) {
+                    window.deleteAbortCount++;
+                    this.transaction.abort();
+                }
+                return request;
+            };
+            window.restoreTestPut = () => { IDBObjectStore.prototype.put = original; };
+        }""")
+        try:
+            self.page.locator("#delete-workout").click()
+            self.page.locator("#confirm-yes").click()
+            expect(self.page.locator("#message")).to_contain_text("Your existing saved data is unchanged.")
+            expect(self.page.locator("#workout")).to_be_visible()
+            expect(self.page.locator("#notes")).to_have_value("Synthetic draft retained after failed delete")
+            expect(self.page.locator("#delete-workout")).to_be_visible()
+            self.assertEqual(self.page.evaluate("window.deleteAbortCount"),1)
+            self.assertEqual(self.snapshot(),before)
+        finally:
+            self.page.evaluate("() => { window.restoreTestPut(); }")
+
+    def test_delete_conflict_after_opening_confirmation_keeps_newer_data(self):
+        self.open()
+        self.open_delete_target()
+        before=self.snapshot()
+        self.page.locator("#delete-workout").click()
+        expect(self.page.locator("#confirm")).to_be_visible()
+        other=self.context.new_page()
+        other.goto(self.url)
+        expect(other.locator("#main")).not_to_have_attribute("inert","")
+        other.locator("#menu-toggle").click()
+        other.locator('#menu [data-page="catalog"]').click()
+        other.get_by_role("button",name="Pin Leg Extension",exact=True).click()
+        expect(other.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
+        other.close()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#message")).to_contain_text("Nothing was overwritten.")
+        expect(self.page.locator("#workout")).to_be_visible()
+        after=self.snapshot()
+        self.assertEqual(after["revision"],before["revision"]+1)
+        self.assertEqual(after["data"],{**before["data"],"pinnedIds":[*before["data"]["pinnedIds"],"leg-extension"]})
+        expect(self.page.locator("#delete-workout")).to_be_visible()
 
 
 if __name__ == "__main__":
