@@ -1,6 +1,7 @@
 """Chromium integration and layout checks using only synthetic data."""
-import base64
+import json
 import os
+import subprocess
 import threading
 import unittest
 from datetime import datetime
@@ -16,8 +17,22 @@ TZ = ZoneInfo("Europe/Prague")
 
 
 class Handler(SimpleHTTPRequestHandler):
+    legacy_files = None
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def do_GET(self):
+        path = self.path.split("?")[0].lstrip("/") or "index.html"
+        if self.legacy_files and path in self.legacy_files:
+            body = self.legacy_files[path]
+            self.send_response(200)
+            self.send_header("Content-Type", self.guess_type(path))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
 
     def log_message(self, *_args):
         pass
@@ -85,95 +100,137 @@ class BrowserTests(unittest.TestCase):
         self.page.locator("#date").press("Tab")
         self.selected_date(value)
 
-    def add_leg_press(self):
+    def menu(self, page):
+        self.page.locator("#menu-toggle").click()
+        self.page.locator(f'#menu [data-page="{page}"]').click()
+        expect(self.page.locator("#" + page)).to_be_visible()
+
+    def select_exercise(self, name):
         self.page.locator("#add-exercise").click()
-        self.page.locator("#search").fill("Leg Press")
-        self.page.get_by_role("button", name="Add Leg Press", exact=True).click()
-        return self.page.locator("#editor-leg-press .metrics")
+        expect(self.page.locator("#add")).to_be_visible()
+        self.page.locator("#search").fill(name)
+        self.page.get_by_role("button", name="Select " + name, exact=True).click()
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#editor")).to_be_visible()
+        return self.page.locator("#metrics")
+
+    def add_leg_press(self):
+        return self.select_exercise("Leg Press")
+
+    def confirm_exercise(self):
+        self.page.locator("#confirm-exercise").click()
+        expect(self.page.locator("#workout")).to_be_visible()
 
     def back_from_history(self):
         self.page.locator("#history .back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+
+    def seed(self, data):
+        self.page.evaluate("""async data => {
+            const {openDb, readSnapshot, writeSnapshot} = await import('./storage.mjs');
+            const db = await openDb();
+            try { const current = await readSnapshot(db); await writeSnapshot(db, current.revision, data); }
+            finally { db.close(); }
+        }""", data)
+        self.page.reload()
+        expect(self.page.locator("#main")).not_to_have_attribute("inert", "")
+
+    def assert_layout(self, width):
+        geometry = self.page.evaluate("""() => {
+            const visible = node => node.getClientRects().length > 0;
+            const controls = [...document.querySelectorAll('button,input,select,textarea,summary')]
+                .filter(visible).map(node => {
+                    const r = node.getBoundingClientRect();
+                    return {w:r.width,h:r.height,x:r.x,right:r.right,label:node.getAttribute('aria-label') || node.textContent};
+                });
+            return {viewport:document.documentElement.clientWidth,
+                documentWidth:document.documentElement.scrollWidth,controls};
+        }""")
+        self.assertEqual(geometry["viewport"], width)
+        self.assertLessEqual(geometry["documentWidth"], width)
+        for c in geometry["controls"]:
+            self.assertGreaterEqual(c["w"], 44, c)
+            self.assertGreaterEqual(c["h"], 44, c)
+            self.assertGreaterEqual(c["x"], -0.1, c)
+            self.assertLessEqual(c["right"], width + 0.1, c)
+
+    def screenshot(self, screen, width):
+        self.assert_layout(width)
+        self.page.screenshot(path=str(RESULTS / f"{screen}-{width}.png"), full_page=True, animations="disabled")
+
+    def assert_hip_catalog_rows(self):
+        # Assert what Chromium actually renders, paired with the action's ID.
+        rows = self.page.locator("#catalog-list .catalog-row").evaluate_all("""rows =>
+            rows.map(row => ({
+                name: row.querySelector('span').textContent,
+                id: row.querySelector('button').dataset.exerciseId
+            })).filter(row => row.id.startsWith('hip-') || row.name.startsWith('Hip '))""")
+        self.assertEqual(rows, [
+            {"name": "Hip Abductor", "id": "hip-abductor"},
+            {"name": "Hip Adductor", "id": "hip-adductor"},
+        ])
+        expect(self.page.get_by_text("Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_text("Hip Adductor", exact=True)).to_be_visible()
 
     def layout(self, width):
         self.open(width)
-        metrics = self.add_leg_press()
+        self.seed({
+            "workouts": [{"date":"2030-01-30","durationMinutes":45,"notes":"Synthetic prior workout",
+                "exercises":[{"exerciseId":"leg-press","sets":3,"reps":12,"weightKg":"100"}]}],
+            "customExercises": [], "pinnedIds":["leg-press","lat-pulldown","machine-chest-press","seated-cable-row"]})
+        before = self.snapshot()
+        self.page.locator("#add-exercise").click()
+        self.page.get_by_role("button", name="Select Leg Press", exact=True).click()
+        self.screenshot("add", width)
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#editor")).to_be_visible()
+        expect(self.page.locator("#last-logged")).to_contain_text("100 kg")
+        metrics = self.page.locator("#metrics")
         inputs = metrics.locator("input")
         self.assertEqual(inputs.count(), 3)
         for i, value in enumerate(("12", "100", "122,5")):
             expect(inputs.nth(i)).to_have_value("")
             inputs.nth(i).fill(value)
-        # Actual button interactions prove that stepping is unchanged.
-        metrics.get_by_role("button", name="Increase weight (kg) by 2.5 kg", exact=True).tap()
-        expect(inputs.nth(2)).to_have_value("125")
-        metrics.get_by_role("button", name="Decrease weight (kg) by 2.5 kg", exact=True).tap()
-        expect(inputs.nth(2)).to_have_value("122,5")
-        for i, (label, increased, original) in enumerate((("sets", "13", "12"), ("reps", "101", "100"))):
-            metrics.get_by_role("button", name="Increase " + label, exact=True).tap()
-            expect(inputs.nth(i)).to_have_value(increased)
-            metrics.get_by_role("button", name="Decrease " + label, exact=True).tap()
-            expect(inputs.nth(i)).to_have_value(original)
-        self.page.locator("#editor-leg-press").scroll_into_view_if_needed()
+        expect(inputs.nth(2)).to_have_attribute("inputmode", "decimal")
+        expect(inputs.nth(0)).to_have_attribute("inputmode", "numeric")
         geometry = metrics.evaluate("""root => {
-            const rect = node => {
-                const {x, y, width, height, right, bottom} = node.getBoundingClientRect();
-                return {x, y, width, height, right, bottom};
-            };
             const fields = [...root.querySelectorAll('.metric')].map(field => {
-                const input = field.querySelector('input');
-                const style = getComputedStyle(input);
-                // Measure the exact rendered font (including tabular numbers).
+                const input = field.querySelector('input'), style = getComputedStyle(input);
                 const probe = document.createElement('span');
-                Object.assign(probe.style, {
-                    position: 'absolute', visibility: 'hidden', whiteSpace: 'pre',
-                    font: style.font, fontVariantNumeric: style.fontVariantNumeric,
-                    letterSpacing: style.letterSpacing
-                });
-                probe.textContent = input.value;
+                Object.assign(probe.style, {position:'absolute',visibility:'hidden',whiteSpace:'pre',
+                    font:style.font,fontVariantNumeric:style.fontVariantNumeric});
+                probe.textContent=input.value;
                 document.body.append(probe);
-                const textWidth = probe.getBoundingClientRect().width;
+                const textWidth=probe.getBoundingClientRect().width;
                 probe.remove();
-                return {
-                    field: rect(field), control: rect(field.querySelector('.stepper')),
-                    input: rect(input), textWidth, clientWidth: input.clientWidth,
-                    buttons: [...field.querySelectorAll('button')].map(rect)
-                };
+                const r=field.getBoundingClientRect();
+                return {y:r.y,bottom:r.bottom,w:r.width, available:input.clientWidth-16,textWidth};
             });
-            return {root: rect(root), fields, viewport: document.documentElement.clientWidth,
-                    documentWidth: document.documentElement.scrollWidth};
+            return {fields,w:root.getBoundingClientRect().width};
         }""")
-        self.assertEqual(geometry["viewport"], width)
-        self.assertLessEqual(geometry["documentWidth"], width)
-        fields = geometry["fields"]
-        self.assertAlmostEqual(fields[0]["field"]["y"], fields[1]["field"]["y"], delta=1)
-        self.assertGreaterEqual(fields[2]["field"]["y"], fields[0]["field"]["bottom"])
-        self.assertAlmostEqual(fields[2]["field"]["width"], geometry["root"]["width"], delta=1)
-        for item in fields:
-            field = item["field"]
-            control = item["control"]
-            inp = item["input"]
-            left, right = item["buttons"]
-            self.assertGreaterEqual(field["x"], 0)
-            self.assertLessEqual(field["right"], width)
-            self.assertGreaterEqual(item["clientWidth"], item["textWidth"] + 1)
-            self.assertLessEqual(left["right"], inp["x"] + 0.01)
-            self.assertLessEqual(inp["right"], right["x"] + 0.01)
-            self.assertGreaterEqual(left["x"], control["x"])
-            self.assertLessEqual(right["right"], control["right"])
-            for button in item["buttons"]:
-                self.assertGreaterEqual(button["width"], 44)
-                self.assertGreaterEqual(button["height"], 44)
-        print(f"Geometry {width}px: " + ", ".join(
-            f"input {item['clientWidth']}px / text {item['textWidth']:.1f}px; "
-            f"buttons {item['buttons'][0]['width']:.1f}x{item['buttons'][0]['height']:.1f}px"
-            for item in fields), flush=True)
-        # Preserve full-page visual evidence and a compact metrics screenshot.
-        self.page.screenshot(path=str(RESULTS / f"mobile-{width}.png"), full_page=True)
-        png = metrics.screenshot(path=str(RESULTS / f"metrics-{width}.png"))
-        if os.getenv("CI"):
-            # Synthetic cropped screenshot, useful for reviewing the CI run
-            # without requiring permission to download the full-page artifact.
-            print(f"VISUAL_PNG_{width}:" + base64.b64encode(png).decode("ascii"), flush=True)
-        self.assertEqual(self.snapshot()["revision"], 0)
+        f=geometry["fields"]
+        self.assertAlmostEqual(f[0]["y"], f[1]["y"], delta=1)
+        self.assertGreaterEqual(f[2]["y"], f[0]["bottom"])
+        self.assertAlmostEqual(f[2]["w"], geometry["w"], delta=1)
+        for item in f: self.assertGreaterEqual(item["available"],item["textWidth"]+1)
+        self.screenshot("editor", width)
+        self.confirm_exercise()
+        self.select_exercise("Lat Pulldown")
+        for i,value in enumerate(("3","10","25")):
+            self.page.locator("#metrics input").nth(i).fill(value)
+        self.confirm_exercise()
+        self.select_exercise("Treadmill")
+        expect(self.page.locator("#metrics input")).to_have_count(0)
+        self.confirm_exercise()
+        # Duration belongs to the full workout, not an individual cardio exercise.
+        self.page.locator("#extras summary").click()
+        self.page.locator("#duration input").fill("70")
+        self.page.locator("#extras summary").click()
+        self.screenshot("workout", width)
+        self.menu("catalog")
+        self.assert_hip_catalog_rows()
+        self.screenshot("catalog", width)
+        self.assertEqual(self.snapshot(), before)
 
     def test_layout_320(self):
         self.layout(320)
@@ -214,15 +271,16 @@ class BrowserTests(unittest.TestCase):
         metrics = self.add_leg_press()
         for i, value in enumerate(("3", "12", "122,5")):
             metrics.locator("input").nth(i).fill(value)
+        self.confirm_exercise()
         self.page.locator("#extras summary").click()
         self.page.locator("#duration input").fill("35")
+        self.page.locator("#note-details summary").click()
         self.page.locator("#notes").fill("Synthetic unfinished workout")
         self.clock(2030, 2, 1)
         for event in ("visibilitychange", "focus", "pageshow"):
             self.resume(event)
             self.selected_date("2030-01-31")
-            for i, value in enumerate(("3", "12", "122,5")):
-                expect(metrics.locator("input").nth(i)).to_have_value(value)
+            expect(self.page.locator("#selected")).to_contain_text("3 × 12 · 122,5 kg")
             expect(self.page.locator("#duration input")).to_have_value("35")
             expect(self.page.locator("#notes")).to_have_value("Synthetic unfinished workout")
         self.assertEqual(self.snapshot()["revision"], 0)
@@ -241,7 +299,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_note_only_draft_and_unfinished_date_selection_are_preserved(self):
         self.open()
-        self.page.locator("#extras summary").click()
+        self.page.locator("#note-details summary").click()
         self.page.locator("#notes").fill("Synthetic note only")
         self.clock(2030, 2, 1)
         self.resume("visibilitychange")
@@ -262,6 +320,7 @@ class BrowserTests(unittest.TestCase):
         # Save a synthetic future date; start again in the default current-day mode.
         self.choose_date("2030-02-01")
         self.add_leg_press().locator("input").nth(2).fill("122,5")
+        self.confirm_exercise()
         self.page.locator("#save").click()
         expect(self.page.locator("#history")).to_be_visible()
         saved = self.snapshot()
@@ -276,12 +335,272 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v5", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v6", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         self.assertEqual(self.snapshot(), saved)
+
+    def test_selection_cancel_confirm_edit_and_remove(self):
+        self.open()
+        self.page.locator("#add-exercise").click()
+        self.page.locator("#search").fill("Leg Press")
+        self.page.get_by_role("button", name="Select Leg Press", exact=True).click()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.assertEqual(self.snapshot()["revision"], 0)
+        self.page.locator("#add-confirm").click()
+        self.page.locator("#metrics input").nth(2).fill("122,5")
+        self.page.locator("#cancel-exercise").click()
+        expect(self.page.locator("#add")).to_be_visible()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#metrics input").nth(2)).to_have_value("")
+        self.page.locator("#metrics input").nth(2).fill("122,5")
+        self.confirm_exercise()
+        expect(self.page.locator("#selected li")).to_have_count(1)
+        self.page.locator("#selected .card-copy").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).click()
+        self.page.locator("#metrics input").nth(2).fill("150,5")
+        self.page.locator("#cancel-exercise").click()
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).click()
+        self.page.locator("#metrics input").nth(2).fill("bad")
+        self.page.locator("#confirm-exercise").click()
+        expect(self.page.locator("#editor-error")).to_be_visible()
+        self.page.locator("#metrics input").nth(2).fill("125")
+        self.confirm_exercise()
+        expect(self.page.locator("#selected")).to_contain_text("125 kg")
+        self.page.locator("#add-exercise").click()
+        self.page.locator("#search").fill("Leg Press")
+        expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        self.page.locator("#nav-back").click()
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).click()
+        self.page.locator("#remove-exercise").click()
+        self.page.locator("#confirm button[value=cancel]").click()
+        expect(self.page.locator("#editor")).to_be_visible()
+        expect(self.page.locator("#selected li")).to_have_count(1)
+        self.page.locator("#remove-exercise").click()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.assertEqual(self.snapshot()["revision"],0)
+
+    def test_browser_back_and_catalog_preserve_draft(self):
+        self.open()
+        self.add_leg_press().locator("input").nth(2).fill("122,5")
+        self.confirm_exercise()
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#notes").fill("Synthetic draft")
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).click()
+        self.page.locator("#metrics input").nth(2).fill("125")
+        self.page.once("dialog",lambda d:d.dismiss())
+        self.page.go_back()
+        self.page.wait_for_function("history.state.page === 'editor' && !document.querySelector('#main').inert")
+        expect(self.page.locator("#editor")).to_be_visible()
+        expect(self.page.locator("#metrics input").nth(2)).to_have_value("125")
+        self.page.once("dialog",lambda d:d.accept())
+        self.page.go_back()
+        expect(self.page.locator("#workout")).to_be_visible()
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        self.menu("catalog")
+        self.page.get_by_role("button",name="Pin Leg Extension",exact=True).click()
+        expect(self.page.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
+        self.page.locator("#custom summary").click()
+        self.page.locator('#custom-form input[name="exerciseName"]').fill("Synthetic custom exercise")
+        self.page.locator("#custom-form button[type=submit]").click()
+        expect(self.page.get_by_role("button",name="Pin Synthetic custom exercise")).to_be_visible()
+        self.page.go_back()
+        expect(self.page.locator("#workout")).to_be_visible()
+        expect(self.page.locator("#notes")).to_have_value("Synthetic draft")
+        expect(self.page.locator("#selected li")).to_have_count(1)
+        self.page.locator("#add-exercise").click()
+        self.page.get_by_role("button",name="Select Leg Extension",exact=True).click()
+        self.page.locator("#view-catalog").click()
+        expect(self.page.locator("#catalog")).to_be_visible()
+        self.page.get_by_role("button",name="Unpin Leg Extension",exact=True).click()
+        expect(self.page.get_by_role("button",name="Pin Leg Extension",exact=True)).to_be_visible()
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#add")).to_be_visible()
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        self.page.locator("#nav-back").click()
+        self.page.once("dialog",lambda d:d.dismiss())
+        self.page.locator("#date").fill("2030-01-01")
+        self.selected_date("2030-01-31")
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        saved=self.snapshot()
+        self.assertEqual(saved["data"]["workouts"],[])
+        self.assertEqual(len(saved["data"]["customExercises"]),1)
+        self.assertEqual(saved["data"]["pinnedIds"],[])
+
+    def test_hip_exercises_have_distinct_rendered_names_and_saved_ids(self):
+        self.open(390)
+        self.menu("catalog")
+        self.assert_hip_catalog_rows()
+        # Prove both buttons use independent IDs, not just distinct labels.
+        self.page.get_by_role("button", name="Pin Hip Abductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Unpin Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Pin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-abductor"])
+        self.screenshot("catalog-hip-verified", 390)
+        self.page.get_by_role("button", name="Pin Hip Adductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Unpin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-abductor", "hip-adductor"])
+        self.page.get_by_role("button", name="Unpin Hip Abductor", exact=True).click()
+        expect(self.page.get_by_role("button", name="Pin Hip Abductor", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Unpin Hip Adductor", exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"], ["hip-adductor"])
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        # Search, select, and confirm each exercise separately. Their distinct
+        # synthetic weights must follow the original ID into IndexedDB.
+        for name, value in [("Hip Abductor", "25"), ("Hip Adductor", "30")]:
+            metrics = self.select_exercise(name)
+            expect(self.page.locator("#exercise-title")).to_have_text(name)
+            metrics.locator("input").nth(2).fill(value)
+            self.confirm_exercise()
+        self.assertEqual(self.snapshot()["data"]["workouts"], [])
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        saved = self.snapshot()["data"]
+        self.assertEqual(saved["pinnedIds"], ["hip-adductor"])
+        self.assertEqual(saved["workouts"][0]["exercises"], [
+            {"exerciseId": "hip-abductor", "sets": None, "reps": None, "weightKg": "25"},
+            {"exerciseId": "hip-adductor", "sets": None, "reps": None, "weightKg": "30"},
+        ])
+
+    def test_pending_new_editor_survives_midnight(self):
+        self.open()
+        self.add_leg_press().locator("input").nth(2).fill("122,5")
+        self.clock(2030,2,1)
+        self.resume("visibilitychange")
+        self.selected_date("2030-01-31")
+        expect(self.page.locator("#metrics input").nth(2)).to_have_value("122,5")
+        self.confirm_exercise()
+        self.selected_date("2030-01-31")
+        self.assertEqual(self.snapshot()["revision"],0)
+
+    def test_old_json_history_cardio_and_custom_export_roundtrip(self):
+        self.open()
+        old={"workouts":[{"date":"2030-01-20","durationMinutes":60,"notes":"Synthetic historical note",
+            "exercises":[{"exerciseId":"treadmill","sets":2,"reps":3,"weightKg":"0"},
+            {"exerciseId":"leg-press","sets":3,"reps":12,"weightKg":"122.5"}]}],
+            "customExercises":[{"id":"custom-00000000-0000-4000-8000-000000000001","name":"Synthetic custom","categoryId":"legs"}],
+            "pinnedIds":["treadmill","custom-00000000-0000-4000-8000-000000000001"]}
+        self.menu("backup")
+        backup={"app":"moj-fitness","schemaVersion":1,"exportedAt":"2030-01-21T00:00:00.000Z","data":old}
+        self.page.locator("#restore-file").set_input_files({"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(backup).encode()})
+        expect(self.page.locator("#confirm")).to_be_visible()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        self.assertEqual(self.snapshot()["data"],old)
+        self.page.locator("#sessions summary").click()
+        self.page.get_by_role("button",name="Edit workout").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.selected_date("2030-01-20")
+        self.page.get_by_role("button",name="Edit Treadmill").click()
+        expect(self.page.locator("#metrics input")).to_have_count(0)
+        expect(self.page.locator("#cardio-legacy")).to_contain_text("0 kg")
+        self.confirm_exercise()
+        self.page.get_by_role("button",name="Edit Treadmill").click()
+        self.page.locator("#remove-exercise").click()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.select_exercise("Treadmill")
+        self.confirm_exercise()
+        self.page.get_by_role("button",name="Edit Leg Press").click()
+        self.page.locator("#metrics input").nth(2).fill("125")
+        self.confirm_exercise()
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        after=self.snapshot()["data"]
+        self.assertEqual(after["customExercises"],old["customExercises"])
+        self.assertEqual(after["pinnedIds"],old["pinnedIds"])
+        workout=after["workouts"][0]
+        self.assertEqual(workout["date"],"2030-01-20")
+        self.assertEqual(workout["durationMinutes"],60)
+        self.assertEqual(workout["notes"],"Synthetic historical note")
+        self.assertEqual(next(x for x in workout["exercises"] if x["exerciseId"]=="treadmill"),old["workouts"][0]["exercises"][0])
+        self.back_from_history()
+        self.menu("backup")
+        with self.page.expect_download() as download:
+            self.page.locator("#export").click()
+        exported=json.loads(download.value.path().read_text())
+        self.assertEqual(exported["schemaVersion"],1)
+        self.assertEqual(exported["data"],after)
+        self.page.locator("#restore-file").set_input_files({"name":"invalid.json","mimeType":"application/json","buffer":b"{}"})
+        expect(self.page.locator("#backup-error")).to_be_visible()
+        self.assertEqual(self.snapshot()["data"],after)
+
+    def test_cache_update_waits_for_old_client_and_keeps_data(self):
+        # Serve the actual previously deployed v5 app and worker, then switch
+        # the same local origin to v6. The only record is a synthetic fixture.
+        baseline="0abb0a5cfc8af7c48c6dbed185a0f682e817067c"
+        files=["index.html","styles.css","app.mjs","model.mjs","storage.mjs","manifest.webmanifest","sw.js",
+               "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-192.png","icons/icon-maskable-512.png"]
+        Handler.legacy_files={name:subprocess.check_output(["git","show",baseline+":"+name],cwd=ROOT) for name in files}
+        self.addCleanup(setattr,Handler,"legacy_files",None)
+        self.open()
+        self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        self.page.reload()
+        self.page.wait_for_function("!!navigator.serviceWorker.controller")
+        self.assertIn("moj-fitness-shell-v5",self.page.evaluate("caches.keys()"))
+        # Use the original v5 UI to save a real synthetic workout.
+        self.page.locator("#add-exercise").click()
+        self.page.locator("#search").fill("Leg Press")
+        self.page.get_by_role("button",name="Add Leg Press",exact=True).click()
+        self.page.locator("#editor-leg-press .metrics input").nth(2).fill("122,5")
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        saved=self.snapshot()
+        Handler.legacy_files=None
+        self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
+        self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
+        self.assertIn("moj-fitness-shell-v5",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v6",self.page.evaluate("caches.keys()"))
+        expect(self.page.locator("#library")).to_have_count(1)
+        self.assertEqual(self.snapshot(),saved)
+        new_worker=self.context.service_workers[-1]
+        self.page.close()
+        new_worker.evaluate("""async () => {
+            for(let i=0;i<100;i++){
+                if(!(await caches.keys()).includes('moj-fitness-shell-v5')) return true;
+                await new Promise(r=>setTimeout(r,100));
+            }
+            throw new Error('v6 activation did not finish');
+        }""")
+        self.page=self.context.new_page()
+        self.page.on("pageerror",lambda error:self.errors.append(str(error)))
+        self.clock(2030,1,31,23,58)
+        self.page.goto(self.url)
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        expect(self.page.locator("#add-confirm")).to_have_count(1)
+        self.assertEqual(self.snapshot(),saved)
+        self.context.set_offline(True)
+        self.page.reload()
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        self.assertEqual(self.snapshot(),saved)
+
+    def test_stale_tab_save_does_not_overwrite_data_or_draft(self):
+        self.open()
+        self.add_leg_press().locator("input").nth(2).fill("122,5")
+        self.confirm_exercise()
+        other=self.context.new_page()
+        other.goto(self.url)
+        expect(other.locator("#main")).not_to_have_attribute("inert","")
+        other.locator("#menu-toggle").click()
+        other.locator('#menu [data-page="catalog"]').click()
+        other.get_by_role("button",name="Pin Leg Extension",exact=True).click()
+        expect(other.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
+        other.close()
+        self.page.locator("#save").click()
+        expect(self.page.locator("#message")).to_contain_text("Nothing was overwritten.")
+        expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["workouts"],[])
+        self.assertEqual(self.snapshot()["data"]["pinnedIds"],["leg-extension"])
 
 
 if __name__ == "__main__":
