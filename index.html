@@ -16,11 +16,13 @@
 <body>
   <div class="app">
     <header class="bar">
-      <h1>Moj fitness</h1>
+      <button type="button" id="nav-back" class="icon" aria-label="Back" hidden>←</button>
+      <img id="brand-icon" src="./icons/icon-192.png" alt="" width="44" height="44">
+      <h1 id="page-title">Moj fitness</h1>
       <button type="button" id="menu-toggle" class="icon" aria-label="Menu" aria-controls="menu" aria-expanded="false">☰</button>
       <nav id="menu" aria-label="Main navigation" hidden>
         <button type="button" data-page="workout" aria-current="page">Log workout</button>
-        <button type="button" data-page="catalog">Exercise library</button>
+        <button type="button" data-page="catalog">Exercise catalog</button>
         <button type="button" data-page="history">History</button>
         <button type="button" data-page="backup">Backup &amp; restore</button>
       </nav>
@@ -31,54 +33,75 @@
     </div>
     <main id="main" inert>
       <section id="workout" aria-label="Log workout">
+        <div class="heading"><h2 id="today-title">Today's workout</h2><small id="count"></small></div>
         <label class="date"><span>Workout date</span><input id="date" type="date" required></label>
-        <section class="today" aria-labelledby="today-title">
-          <div class="heading"><h2 id="today-title">Today's workout</h2><small id="count"></small></div>
-          <p class="muted" id="editing" hidden>Editing saved workout</p>
-          <p class="muted" id="empty-workout">No exercises yet.</p>
-          <ul id="selected" aria-label="Selected exercises"></ul>
-          <button type="button" id="add-exercise" class="soft full" aria-expanded="false" aria-controls="library">+ Add exercise</button>
-        </section>
-        <section id="library" aria-labelledby="library-title" hidden>
-          <div class="heading"><h3 id="library-title">Exercise library</h3><small id="catalog-count"></small></div>
-          <input type="search" id="search" placeholder="Search exercises" aria-label="Search exercises" autocomplete="off">
-          <div id="categories"></div>
-          <p class="muted" id="no-match" hidden>No matching exercises.</p>
-          <details class="custom" id="custom">
-            <summary>Add custom exercise</summary>
-            <form id="custom-form">
-              <label>Exercise name<input name="exerciseName" maxlength="80" required autocomplete="off"></label>
-              <label>Category<select name="category" required></select></label>
-              <p id="custom-error" class="error" role="alert" hidden></p>
-              <button type="submit" class="soft">Add custom exercise</button>
-            </form>
+        <p class="muted" id="editing" hidden>Editing saved workout</p>
+        <p class="muted" id="empty-workout">No exercises yet.</p>
+        <ul id="selected" aria-label="Selected exercises"></ul>
+        <button type="button" id="add-exercise" class="outline full">＋ Add exercise</button>
+        <div class="workout-extras">
+          <details id="extras">
+            <summary><span>Duration</span><small id="duration-summary">—</small></summary>
+            <div class="optional"><div id="duration"></div></div>
           </details>
-          <button type="button" id="done-adding" class="soft full">Done adding</button>
-        </section>
-        <section class="favorites" aria-labelledby="favorites-title">
-          <h3 id="favorites-title">My exercises</h3>
-          <p class="muted" id="no-pins">Pin favorites with ☆ in the library.</p>
-          <ul id="pins" aria-label="Pinned exercises"></ul>
-        </section>
-        <details id="extras">
-          <summary>Duration &amp; notes <small>Optional</small></summary>
-          <div class="optional">
-            <div id="duration"></div>
-            <label>Notes<textarea id="notes" rows="2" maxlength="4000"></textarea></label>
-          </div>
-        </details>
+          <details id="note-details">
+            <summary><span>Notes</span><small id="note-summary">—</small></summary>
+            <div class="optional"><label>Notes<textarea id="notes" rows="2" maxlength="4000"></textarea></label></div>
+          </details>
+        </div>
         <p id="workout-error" class="error" role="alert" hidden></p>
         <button type="button" id="save" class="primary full" disabled>Save workout</button>
-        <span class="visually-hidden" id="announcement" role="status"></span>
       </section>
-
+      <section id="editor" aria-label="Edit exercise" class="screen" hidden>
+        <div class="screen-content">
+          <h2 id="exercise-title"></h2>
+          <p class="muted" id="last-logged"></p>
+          <p id="cardio-info" class="muted" hidden>Cardio · Duration is recorded for the whole workout.</p>
+          <p id="cardio-legacy" class="muted" hidden></p>
+          <div class="metrics" id="metrics"></div>
+          <p id="editor-error" class="error" role="alert" hidden></p>
+        </div>
+        <div class="screen-actions">
+          <button type="button" id="confirm-exercise" class="primary full">Confirm exercise</button>
+          <button type="button" id="cancel-exercise" class="outline full">Cancel</button>
+          <button type="button" id="remove-exercise" class="danger full" hidden>Remove exercise</button>
+        </div>
+      </section>
+      <section id="add" aria-label="Add exercise" class="screen" hidden>
+        <div class="screen-content">
+          <input type="search" id="search" placeholder="Search exercises…" aria-label="Search exercises to add" autocomplete="off">
+          <h2 id="choices-title">Favorites</h2>
+          <p id="no-match" class="muted" hidden></p>
+          <ul id="choices" aria-label="Choose an exercise"></ul>
+        </div>
+        <div class="screen-actions">
+          <button type="button" id="add-confirm" class="primary full" disabled>Add to workout</button>
+          <button type="button" id="view-catalog" class="link full">View full exercise catalog ›</button>
+        </div>
+      </section>
+      <section id="catalog" aria-label="Exercise catalog" class="screen" hidden>
+        <div class="screen-content">
+          <input type="search" id="catalog-search" placeholder="Search exercises…" aria-label="Search catalog" autocomplete="off">
+          <div id="categories" class="categories" aria-label="Exercise categories"></div>
+          <ul id="catalog-list" aria-label="Catalog exercises"></ul>
+          <p id="catalog-empty" class="muted" hidden>No matching exercises.</p>
+        </div>
+        <details class="custom" id="custom">
+          <summary>＋ Custom exercise</summary>
+          <form id="custom-form">
+            <label>Exercise name<input name="exerciseName" maxlength="80" required autocomplete="off"></label>
+            <label>Category<select name="category" required></select></label>
+            <p id="custom-error" class="error" role="alert" hidden></p>
+            <button type="submit" class="primary full">Add custom exercise</button>
+          </form>
+        </details>
+      </section>
       <section id="history" aria-labelledby="history-title" hidden>
         <h2 id="history-title">History</h2>
         <p id="empty-history" class="muted">No saved workouts yet.</p>
         <div id="sessions"></div>
         <button type="button" class="soft back">Back to workout</button>
       </section>
-
       <section id="backup" aria-labelledby="backup-title" hidden>
         <h2 id="backup-title">Backup &amp; restore</h2>
         <p class="muted">Backups stay with you. Restore replaces the entire saved workout log, including custom exercises and pins.</p>
@@ -91,6 +114,7 @@
         <p id="backup-error" role="alert" class="error" hidden></p>
         <button type="button" class="soft back">Back to workout</button>
       </section>
+      <span class="visually-hidden" id="announcement" role="status"></span>
     </main>
     <noscript><p class="feedback">Moj fitness needs JavaScript to access your local workout log.</p></noscript>
   </div>
