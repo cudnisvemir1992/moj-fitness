@@ -40,7 +40,8 @@ main { padding: 16px; }
 small, .muted { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 ul { list-style: none; padding: 0; margin: 0; }
 #selected { display: grid; gap: 10px; margin: 12px 0; }
-.workout-card { display: flex; align-items: center; gap: 8px; padding: 12px; background: var(--tint); border-radius: 12px; }
+.workout-card { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--tint); border-radius: 12px; }
+.workout-card:not(.has-values) { padding-block: 4px; }
 .workout-card .card-copy { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .workout-card strong { display: block; font-size: 1.1rem; line-height: 1.3; }
 .workout-card small { display: block; margin-top: 3px; color: var(--text); }
@@ -94,7 +95,13 @@ input[aria-invalid="true"] { border-color: var(--error); box-shadow: inset 0 0 0
 .custom form { color: var(--text); }
 .session { border-bottom: 1px solid var(--edge); padding-bottom: 5px; }
 .session li { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 5px; overflow-wrap: anywhere; }
-.session p { white-space: pre-wrap; overflow-wrap: anywhere; padding: 5px; }
+.history-notes { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--tint); }
+.history-notes h3 { font-size: .9rem; margin-bottom: 4px; }
+.history-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.delete-workout-section { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--edge); }
+.delete-workout-section .full { margin-top: 0; }
+#add-custom-slot .custom { margin-top: 6px; }
+#catalog-custom-slot { margin-top: auto; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
 .back { margin-top: 12px; }
 .feedback { margin: 8px 16px 0; padding: 10px; border-radius: 10px; background: var(--tint); color: var(--accent); }

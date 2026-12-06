@@ -13,7 +13,7 @@ const custom = byId('custom'), customForm = byId('custom-form');
 const confirmDialog = byId('confirm'), restoreFile = byId('restore-file');
 const pages = ['workout', 'editor', 'add', 'catalog', 'history', 'backup'];
 let db, snapshot, draft, ready = false, busy = false, dirty = false;
-let followsToday = true;
+let followsToday = true, pendingDelete = false;
 let editSession = null, chosenId = '', catalogCategory = CATEGORIES[0].id, nextId = 0;
 
 const element = (tag, text, className) => {
@@ -75,8 +75,16 @@ function show(page) {
   menuToggle.hidden = page !== 'workout';
   menuOpen(false);
   if (page === 'history') renderHistory();
-  if (page === 'add') renderChoices();
-  if (page === 'catalog') renderCatalog();
+  if (page === 'add' || page === 'catalog') {
+    // Move the existing form; both entry points share its state and validation.
+    const slot = byId(page === 'add' ? 'add-custom-slot' : 'catalog-custom-slot');
+    if (custom.parentElement !== slot) {
+      custom.open = false;
+      slot.append(custom);
+    }
+    if (page === 'add') renderChoices();
+    else renderCatalog();
+  }
   window.scrollTo(0, 0);
 }
 function go(page, replace = false) {
@@ -206,7 +214,7 @@ function changeDate(date) {
 }
 function resumeToday() {
   if (document.visibilityState !== 'visible' || !ready || busy || dirty || navigating ||
-      !followsToday || !draft || confirmDialog.open || dateInput.value !== draft.date ||
+      !followsToday || !draft || confirmDialog.open || pendingDelete || dateInput.value !== draft.date ||
       ['add','editor','catalog'].includes(route.page) || editSession) return;
   const today = localDate();
   if (draft.date !== today) newDraft(today);
@@ -240,14 +248,18 @@ function renderSummary() {
   byId('editing').hidden = !editing;
   byId('today-title').textContent = draft.date === localDate() ? "Today's workout" : "Workout";
   save.textContent = editing ? 'Save changes' : 'Save workout';
+  byId('delete-workout-section').hidden = !editing;
   save.disabled = !count;
   byId('selected').replaceChildren(...draft.entries.map(item => {
     const id = item.exerciseId, exercise = exerciseById(id), name = exerciseName(id);
     const row = element('li', null, 'workout-card');
     const copy = element('div', null, 'card-copy');
     const metrics = draftSummary(item);
-    copy.append(element('strong', name), element('small', hasMetrics(exercise) ?
-      (metrics || 'No values entered') : (metrics ? 'Saved details: ' + metrics : 'Cardio')));
+    copy.append(element('strong', name));
+    if (metrics) {
+      row.classList.add('has-values');
+      copy.append(element('small', hasMetrics(exercise) ? metrics : 'Saved details: ' + metrics));
+    }
     const edit = button('✎', 'icon', 'Edit ' + name);
     edit.addEventListener('click', () => openEditor(id, false));
     row.append(copy, edit);
@@ -325,12 +337,8 @@ function renderChoices() {
   const query = byId('search').value.trim().toLowerCase();
   const included = new Set(draft.entries.map(item => item.exerciseId));
   const favorites = snapshot.data.pinnedIds.map(id => all.find(item => item.id === id)).filter(Boolean);
-  const recentIds = [...snapshot.data.workouts].filter(item => item.date < draft.date)
-    .sort((a,b) => b.date.localeCompare(a.date)).flatMap(item => item.exercises.map(ex => ex.exerciseId));
-  const recent = [...new Set(recentIds)].filter(id => !snapshot.data.pinnedIds.includes(id))
-    .map(id => all.find(item => item.id === id)).filter(Boolean).slice(0, 6);
-  const list = query ? all.filter(ex => includesQuery(ex, query)) : [...favorites, ...recent];
-  byId('choices-title').textContent = query ? 'Search results' : favorites.length ? 'Favorites & recent' : recent.length ? 'Recently used' : 'Favorites';
+  const list = query ? all.filter(ex => includesQuery(ex, query)) : favorites;
+  byId('choices-title').textContent = query ? 'Search results' : 'Favorites';
   if (!list.some(exercise => exercise.id === chosenId && !included.has(chosenId))) chosenId = '';
   const rows = list.map(exercise => {
     const row = element('li');
@@ -348,7 +356,7 @@ function renderChoices() {
     return row;
   });
   byId('choices').replaceChildren(...rows);
-  inlineMessage('no-match', list.length ? '' : query ? 'No matching exercises.' : 'Search for an exercise, or browse the catalog to mark favorites.');
+  inlineMessage('no-match', list.length ? '' : query ? 'No matching exercises.' : 'No favorite exercises yet.');
   byId('add-confirm').disabled = !chosenId;
 }
 function beginAdd() {
@@ -422,30 +430,49 @@ function renderHistory(openDate) {
       list.append(row);
     }
     const actions = element('div', null, 'actions');
-    const edit = button('Edit workout', 'soft'), remove = button('Delete workout', 'danger');
+    const edit = button('Edit workout', 'soft');
     edit.addEventListener('click', () => {
       if (!changeDate(workout.date)) return;
       // changeDate returns to the workout without discarding same-date edits.
     });
-    remove.addEventListener('click', async () => {
-      const revision = snapshot.revision;
-      const dropDraft = draft.date === workout.date;
-      const confirmed = await confirmAction('Delete workout?', 'Delete the workout for ' + displayDate(workout.date) + '?' +
-        (dirty && dropDraft ? '\nUnsaved edits for this date will also be discarded.' : ''), 'Delete workout');
-      if (!confirmed) return;
-      const data = {...snapshot.data, workouts: snapshot.data.workouts.filter(item => item.date !== workout.date)};
-      if (!await commit(data, revision)) return;
-      if (dropDraft) newDraft(workout.date);
-      notice('Workout deleted.');
-      renderHistory();
-      byId('history').querySelector('.back').focus({preventScroll: true});
-    });
-    actions.append(edit, remove);
+    actions.append(edit);
     section.append(top, list);
-    if (workout.notes) section.append(element('p', workout.notes));
+    if (workout.notes.trim()) {
+      const block = element('div', null, 'history-notes');
+      block.append(element('h3', 'Notes'), element('p', workout.notes));
+      section.append(block);
+    }
     section.append(actions);
     return section;
   }));
+}
+async function deleteWorkout() {
+  if (!ready || busy || navigating || pendingDelete || confirmDialog.open || route.page !== 'workout' ||
+      dateInput.value !== draft.date || !snapshot.data.workouts.some(item => item.date === draft.date)) return;
+  const date = draft.date, revision = snapshot.revision, targetDraft = draft;
+  pendingDelete = true;
+  try {
+    const confirmed = await confirmAction('Delete workout?',
+      'Permanently delete the saved workout for ' + displayDate(date) + '? This cannot be undone.' +
+      (dirty ? '\nUnsaved changes to this workout will also be discarded.' : ''), 'Delete workout');
+    if (!confirmed) return;
+    // Never delete a different workout if the selected date changes while a
+    // confirmation is closing. The storage revision guard independently
+    // checks for concurrent writes in the transaction.
+    if (route.page !== 'workout' || draft !== targetDraft || dateInput.value !== date ||
+        snapshot.revision !== revision) {
+      notice('The workout selection or saved data changed. Nothing was deleted.', true);
+      return;
+    }
+    const data = {...snapshot.data, workouts: snapshot.data.workouts.filter(item => item.date !== date)};
+    if (!await commit(data, revision)) return;
+    newDraft(date);
+    notice('Workout deleted.');
+    go('history');
+    byId('history').querySelector('.back').focus({preventScroll:true});
+  } finally {
+    pendingDelete = false;
+  }
 }
 function confirmAction(title, message, positive, backupOption = false) {
   byId('confirm-title').textContent = title;
@@ -511,9 +538,17 @@ customForm.addEventListener('submit', async event => {
   if (!await commit({...snapshot.data, customExercises: [...snapshot.data.customExercises, exercise]})) return;
   customForm.reset();
   custom.open = false;
-  catalogCategory = categoryId;
-  byId('catalog-search').value = '';
-  renderCatalog();
+  if (route.page === 'add') {
+    // Make the new exercise findable, not selected or added automatically.
+    chosenId = '';
+    byId('search').value = exercise.name;
+    renderChoices();
+    byId('search').focus({preventScroll:true});
+  } else {
+    catalogCategory = categoryId;
+    byId('catalog-search').value = '';
+    renderCatalog();
+  }
   byId('announcement').textContent = exercise.name + ' added to the exercise library.';
 });
 dateInput.addEventListener('change', () => {
@@ -533,6 +568,7 @@ byId('cancel-exercise').addEventListener('click', () => {
   backTo(route.depth - 1);
 });
 byId('remove-exercise').addEventListener('click', removeExercise);
+byId('delete-workout').addEventListener('click', deleteWorkout);
 byId('nav-back').addEventListener('click', () => backTo(route.depth - 1));
 save.addEventListener('click', async () => {
   if (!draft.entries.length) return;
