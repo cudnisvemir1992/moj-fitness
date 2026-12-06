@@ -13,6 +13,7 @@ const custom = byId('custom'), customForm = byId('custom-form');
 const confirmDialog = byId('confirm'), restoreFile = byId('restore-file');
 const pages = ['workout', 'history', 'backup'];
 let db, snapshot, draft, ready = false, busy = false, dirty = false;
+let followsToday = true;
 let expanded = '', reveal = '', beforeSearch, nextId = 0;
 const categoryRows = new Map(), entryRows = new Map(), summaryRows = new Map();
 
@@ -118,14 +119,27 @@ function exerciseName(id) {
 }
 const hasMetrics = exercise => exercise.categoryId !== 'cardio';
 function changeDate(date) {
-  if (date === draft.date) { show('workout'); return true; }
+  if (date === draft.date) {
+    followsToday = date === localDate();
+    show('workout');
+    return true;
+  }
   if (dirty && !window.confirm('Change the workout date? Unsaved changes to the current workout will be discarded.')) {
     dateInput.value = draft.date;
     return false;
   }
+  followsToday = date === localDate();
   newDraft(date);
   show('workout');
   return true;
+}
+function resumeToday() {
+  // Do not disturb manual dates, pending edits, saves, confirmations, or an
+  // unfinished date selection. This only replaces the in-memory clean draft.
+  if (document.visibilityState !== 'visible' || !ready || busy || dirty ||
+      !followsToday || !draft || confirmDialog.open || dateInput.value !== draft.date) return;
+  const today = localDate();
+  if (draft.date !== today) newDraft(today);
 }
 function makeStepper(spec, value, onChange, duration = false) {
   const group = element('div', null, duration ? 'duration' : 'metric');
@@ -567,6 +581,9 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !menu.hidden) { menuOpen(false); menuToggle.focus({preventScroll: true}); }
 });
 for (const back of main.querySelectorAll('.back')) back.addEventListener('click', () => { show('workout'); dateInput.focus(); });
+window.addEventListener('pageshow', resumeToday);
+window.addEventListener('focus', resumeToday);
+document.addEventListener('visibilitychange', resumeToday);
 allowInteraction();
 void loadSaved();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {

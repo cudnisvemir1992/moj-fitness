@@ -6,3 +6,7 @@ playwright-report/
 test-results/
 .openai/
 dist/
+
+# Python test caches
+__pycache__/
+*.pyc
