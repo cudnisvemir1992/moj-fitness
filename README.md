@@ -11,7 +11,7 @@ node --test tests/*.test.mjs
 
 Open `http://localhost:8000/` in a browser. A service worker needs localhost or HTTPS. After the worker installs, reload once so it controls the tab before testing with the network disconnected. For an update, bump `CACHE` in `sw.js` whenever a cached app file changes; the update waits for old tabs to close so it cannot interrupt a draft.
 
-The PR workflow also runs Chromium integration tests (Python + Playwright), including three mobile viewport sizes and synthetic upgrades from the previously deployed v5, v6 and v7 commits. Full Git history is needed for those upgrade tests:
+The PR workflow also runs Chromium integration tests (Python + Playwright), including three mobile viewport sizes and synthetic upgrades from the previously deployed v5, v6, v7 and v7.1 commits. Full Git history is needed for those upgrade tests:
 ```sh
 python -m pip install playwright
 python -m playwright install chromium

@@ -7,6 +7,7 @@ import {ConflictError, openDb, readSnapshot, writeSnapshot} from './storage.mjs'
 
 const byId = id => document.getElementById(id);
 const main = byId('main'), menu = byId('menu'), menuToggle = byId('menu-toggle');
+const pageTitle = byId('page-title');
 const dateInput = byId('date');
 const addButton = byId('add-exercise'), save = byId('save'), extras = byId('extras'), notes = byId('notes');
 const custom = byId('custom'), customForm = byId('custom-form');
@@ -67,10 +68,32 @@ const titles = {workout:'Moj fitness', editor:'Edit exercise', add:'Add exercise
 const navSession = crypto.randomUUID();
 let route = {session: navSession, page:'workout', depth:0};
 let navigating = false;
+let shownPage = 'workout', suspendedFocus = null;
+// The SPA already scrolls to the top on a real screen transition.
+// Do not let popstate restore a stale scroll position from a different screen.
+history.scrollRestoration = 'manual';
 history.replaceState(route, '');
+function usableFocus(node) {
+  return node instanceof HTMLElement && node !== document.body && node.isConnected &&
+    !node.closest('[hidden], [inert]') && !node.matches(':disabled') &&
+    !!node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+}
+function restoreFocus(node) {
+  if (usableFocus(node)) node.focus({preventScroll:true});
+  if (!usableFocus(document.activeElement)) pageTitle.focus({preventScroll:true});
+}
 function show(page) {
+  const changed = page !== shownPage;
   for (const name of pages) byId(name).hidden = name !== page;
-  byId('page-title').textContent = titles[page];
+  if (changed) {
+    // The same heading element survives navigation; refocus it even when
+    // browser Back was invoked while it was already focused.
+    if (document.activeElement === pageTitle) pageTitle.blur();
+    shownPage = page;
+    pageTitle.textContent = titles[page];
+    if (page === 'workout') pageTitle.setAttribute('aria-describedby', 'today-title');
+    else pageTitle.removeAttribute('aria-describedby');
+  }
   byId('nav-back').hidden = page === 'workout';
   byId('brand-icon').hidden = page !== 'workout';
   menuToggle.hidden = page !== 'workout';
@@ -86,7 +109,10 @@ function show(page) {
     if (page === 'add') renderChoices();
     else renderCatalog();
   }
-  window.scrollTo(0, 0);
+  if (changed) {
+    window.scrollTo(0, 0);
+    pageTitle.focus({preventScroll:true});
+  }
 }
 function go(page, replace = false) {
   if (page === route.page || navigating) return;
@@ -151,10 +177,19 @@ window.addEventListener('popstate', event => {
   if (route.page === 'workout') resumeToday();
 });
 function allowInteraction() {
-  main.inert = navigating || busy || !ready;
+  const locked = navigating || busy || !ready;
+  if (locked && !main.inert && !confirmDialog.open && usableFocus(document.activeElement)) {
+    suspendedFocus = document.activeElement;
+  }
+  main.inert = locked;
   menuToggle.disabled = navigating || busy || !ready;
   byId('nav-back').disabled = navigating || busy || !ready;
   byId('reload-data').disabled = navigating || busy;
+  if (!locked && suspendedFocus) {
+    const previous = suspendedFocus;
+    suspendedFocus = null;
+    if (!confirmDialog.open && !usableFocus(document.activeElement)) restoreFocus(previous);
+  }
 }
 function mutationError(error) {
   notice(error instanceof ConflictError ? error.message : 'Could not save on this device. Your existing saved data is unchanged.',
@@ -321,7 +356,7 @@ function confirmExercise() {
 async function removeExercise() {
   if (!editSession || editSession.isNew) return;
   const id = editSession.id, name = exerciseName(id);
-  if (!await confirmAction('Remove exercise?', 'Remove ' + name + ' from this workout? The saved workout changes only when you save the whole workout.', 'Remove exercise')) return;
+  if (!await confirmAction('Remove exercise?', 'Remove ' + name + ' from this workout? The saved workout changes only when you save the whole workout.', 'Remove exercise', false, byId('remove-exercise'))) return;
   draft.entries = draft.entries.filter(item => item.exerciseId !== id);
   clearEditor();
   setDirty(true);
@@ -479,7 +514,7 @@ async function deleteWorkout() {
   try {
     const confirmed = await confirmAction('Delete workout?',
       'Permanently delete the saved workout for ' + displayDate(date) + '? This cannot be undone.' +
-      (dirty ? '\nUnsaved changes to this workout will also be discarded.' : ''), 'Delete workout');
+      (dirty ? '\nUnsaved changes to this workout will also be discarded.' : ''), 'Delete workout', false, byId('delete-workout'));
     if (!confirmed) return;
     // Never delete a different workout if the selected date changes while a
     // confirmation is closing. The storage revision guard independently
@@ -494,12 +529,11 @@ async function deleteWorkout() {
     newDraft(date);
     notice('Workout deleted.');
     go('history');
-    byId('history').querySelector('.back').focus({preventScroll:true});
   } finally {
     pendingDelete = false;
   }
 }
-function confirmAction(title, message, positive, backupOption = false) {
+function confirmAction(title, message, positive, backupOption = false, opener = document.activeElement) {
   byId('confirm-title').textContent = title;
   byId('confirm-message').textContent = message;
   byId('confirm-yes').textContent = positive;
@@ -507,7 +541,12 @@ function confirmAction(title, message, positive, backupOption = false) {
   inlineMessage('confirm-error');
   confirmDialog.returnValue = '';
   return new Promise(resolve => {
-    confirmDialog.addEventListener('close', () => resolve(confirmDialog.returnValue === 'yes'), {once: true});
+    confirmDialog.addEventListener('close', () => {
+      // A file input may be hidden and an opener may have been removed. Restore
+      // a usable control, or the screen heading, before the caller proceeds.
+      restoreFocus(opener);
+      resolve(confirmDialog.returnValue === 'yes');
+    }, {once: true});
     confirmDialog.showModal();
   });
 }
@@ -627,7 +666,6 @@ save.addEventListener('click', async () => {
   notice(editing ? 'Changes saved.' : 'Workout saved.');
   go('history');
   renderHistory(date);
-  byId('sessions').querySelector('details[open] summary').focus();
 });
 byId('export').addEventListener('click', () => exportBackup());
 byId('confirm-export').addEventListener('click', () => exportBackup('confirm-error'));
@@ -646,7 +684,7 @@ restoreFile.addEventListener('change', async () => {
     data.workouts.length + ' workouts, ' + data.customExercises.length + ' custom exercises, ' +
     data.pinnedIds.length + ' pins. This does not merge the logs.' +
     (dirty ? '\nUnsaved workout edits will also be discarded.' : '');
-  if (!await confirmAction('Restore JSON backup?', ask, 'Replace with backup', true)) return;
+  if (!await confirmAction('Restore JSON backup?', ask, 'Replace with backup', true, byId('choose-backup'))) return;
   if (!await commit(data, revision)) return;
   newDraft(draft.date);
   notice('Backup restored.');
@@ -658,7 +696,7 @@ menu.addEventListener('click', event => {
   const target = event.target.closest('button[data-page]');
   if (!target) return;
   const page = target.dataset.page;
-  if (page === 'workout') menuOpen(false);
+  if (page === 'workout') { menuOpen(false); menuToggle.focus({preventScroll:true}); }
   else go(page);
 });
 document.addEventListener('click', event => {

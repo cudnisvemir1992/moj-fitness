@@ -366,7 +366,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v7.1", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7.2", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -573,7 +573,7 @@ class BrowserTests(unittest.TestCase):
 
     def verify_cache_upgrade(self, baseline, old_version):
         # Serve the team's actual deployed older app, then update the same
-        # local origin to v7.1. All records are synthetic fixtures.
+        # local origin to v7.2. All records are synthetic fixtures.
         old_cache=f"moj-fitness-shell-v{old_version}"
         files=["index.html","styles.css","app.mjs","model.mjs","storage.mjs","manifest.webmanifest","sw.js",
                "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-192.png","icons/icon-maskable-512.png"]
@@ -584,7 +584,7 @@ class BrowserTests(unittest.TestCase):
         self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        if old_version == 7:
+        if old_version in (7, "7.1"):
             self.menu("catalog")
             self.page.get_by_role("button",name="Pin Leg Extension",exact=True).click()
             expect(self.page.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
@@ -612,14 +612,17 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v7.1",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7.2",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
         elif old_version == 6:
             expect(self.page.locator("#delete-workout")).to_have_count(0)
-        else:
+        elif old_version == 7:
             expect(self.page.locator("#view-catalog")).to_have_count(1)
             expect(self.page.locator("#add-all")).to_have_count(0)
+        else:
+            expect(self.page.locator("#add-all")).to_have_count(1)
+            expect(self.page.locator("#page-title")).not_to_have_attribute("tabindex", "-1")
         self.assertEqual(self.snapshot(),saved)
         new_worker=self.context.service_workers[-1]
         self.page.close()
@@ -628,7 +631,7 @@ class BrowserTests(unittest.TestCase):
                 if(!(await caches.keys()).includes(oldCache)) return true;
                 await new Promise(r=>setTimeout(r,100));
             }
-            throw new Error('v7.1 activation did not finish');
+            throw new Error('v7.2 activation did not finish');
         }""", old_cache)
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
@@ -643,7 +646,7 @@ class BrowserTests(unittest.TestCase):
         self.page.reload()
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         self.assertEqual(self.snapshot(),saved)
-        if old_version == 7:
+        if old_version in (7, "7.1"):
             self.page.locator("#add-exercise").click()
             expect(self.page.get_by_role("button",name="Select Synthetic upgrade custom",exact=True)).to_be_visible()
             self.page.locator("#add-all").click()
@@ -660,6 +663,147 @@ class BrowserTests(unittest.TestCase):
 
     def test_upgrade_from_v7_keeps_workout_custom_exercises_and_favorites(self):
         self.verify_cache_upgrade("c6d6d388620b27d1ca50f459c99a96bc955d9fc5", 7)
+
+    def test_upgrade_from_v71_keeps_data_and_focus_works_offline(self):
+        self.verify_cache_upgrade("8dcc08739021fa156aa99fd5abfc360ead3cccd3", "7.1")
+        # The previous helper ends on the offline exercise picker.
+        expect(self.page.locator("#page-title")).to_have_attribute("tabindex", "-1")
+        self.page.locator("#nav-back").click()
+        self.assert_screen_focus("workout", "Moj fitness")
+
+    def assert_screen_focus(self, screen, title):
+        expect(self.page.locator("#" + screen)).to_be_visible()
+        heading = self.page.locator("#page-title")
+        expect(heading).to_have_text(title)
+        expect(heading).to_be_focused()
+        self.assertTrue(heading.evaluate("""node => node.isConnected &&
+            !node.closest('[hidden], [inert]') && !!node.getClientRects().length"""))
+        self.assertEqual(self.page.evaluate("Math.round(window.scrollY)"), 0)
+
+    def test_navigation_focus_keyboard_back_editor_cancel_confirm_and_save(self):
+        self.open(320)
+        self.page.locator("#add-exercise").press("Enter")
+        self.assert_screen_focus("add", "Add exercise")
+        self.page.keyboard.press("Tab")
+        # The heading is not in the normal tab order, but leads into the screen.
+        expect(self.page.locator("#search")).to_be_focused()
+        self.page.locator("#search").fill("Leg Press")
+        self.page.get_by_role("button",name="Select Leg Press",exact=True).press("Enter")
+        self.page.locator("#add-confirm").press("Enter")
+        self.assert_screen_focus("editor", "Edit exercise")
+        self.page.locator("#metrics input").nth(2).fill("22,5")
+        self.page.locator("#cancel-exercise").press("Enter")
+        self.assert_screen_focus("add", "Add exercise")
+        self.page.locator("#add-confirm").press("Enter")
+        self.assert_screen_focus("editor", "Edit exercise")
+        field=self.page.locator("#metrics input").nth(2)
+        field.fill("17,5")
+        self.page.once("dialog",lambda d:d.dismiss())
+        self.page.go_back()
+        self.page.wait_for_function("history.state.page === 'editor' && !document.querySelector('#main').inert")
+        expect(field).to_be_focused()
+        self.page.once("dialog",lambda d:d.accept())
+        self.page.go_back()
+        self.assert_screen_focus("add", "Add exercise")
+        self.page.locator("#add-confirm").press("Enter")
+        self.assert_screen_focus("editor", "Edit exercise")
+        field.fill("25")
+        self.page.locator("#confirm-exercise").press("Enter")
+        self.assert_screen_focus("workout", "Moj fitness")
+        expect(self.page.locator("#page-title")).to_have_attribute("aria-describedby","today-title")
+        expect(self.page.locator("#selected")).to_contain_text("25 kg")
+        self.page.get_by_role("button",name="Edit Leg Press",exact=True).press("Enter")
+        self.assert_screen_focus("editor", "Edit exercise")
+        self.page.locator("#cancel-exercise").press("Enter")
+        self.assert_screen_focus("workout", "Moj fitness")
+        self.page.locator("#save").press("Enter")
+        self.assert_screen_focus("history", "History")
+        self.page.locator("#history .back").press("Enter")
+        self.assert_screen_focus("workout", "Moj fitness")
+        self.menu("catalog")
+        self.assert_screen_focus("catalog", "Exercise catalog")
+        self.page.locator("#nav-back").press("Enter")
+        self.assert_screen_focus("workout", "Moj fitness")
+
+    def test_picker_focus_stays_on_controls_and_scroll_does_not_jump(self):
+        self.open(320)
+        self.page.set_viewport_size({"width":320,"height":400})
+        self.page.locator("#add-exercise").click()
+        self.assert_screen_focus("add", "Add exercise")
+        self.page.locator("#add-all").press("Enter")
+        expect(self.page.locator("#add-all")).to_be_focused()
+        chip=self.page.locator("#add-categories").get_by_role("button",name="Back",exact=True)
+        chip.press("Enter")
+        expect(chip).to_be_focused()
+        self.page.locator("#add-favorites").press("Enter")
+        expect(self.page.locator("#add-favorites")).to_be_focused()
+        search=self.page.locator("#search")
+        search.fill("hip")
+        expect(search).to_be_focused()
+        expect(self.page.get_by_role("button",name="Select Hip Adductor",exact=True)).to_be_visible()
+        self.page.locator("#add-all").press("Enter")
+        expect(self.page.locator("#add-all")).to_be_focused()
+        search.fill("")
+        self.page.locator("#add-categories").get_by_role("button",name="Legs",exact=True).click()
+        row=self.page.get_by_role("button",name="Select Goblet Squat",exact=True)
+        row.scroll_into_view_if_needed()
+        before=self.page.evaluate("window.scrollY")
+        self.assertGreater(before,0)
+        row.click()
+        expect(row).to_be_focused()
+        self.assertLessEqual(abs(self.page.evaluate("window.scrollY")-before),1)
+        self.page.locator("#add-confirm").click()
+        self.assert_screen_focus("editor", "Edit exercise")
+        self.page.locator("#cancel-exercise").click()
+        self.assert_screen_focus("add", "Add exercise")
+        self.page.evaluate("""() => {
+            window.navigationFocusEvents = [];
+            document.querySelector('#page-title').addEventListener('focus', event => {
+                window.navigationFocusEvents.push(event.target.textContent);
+            });
+        }""")
+        self.page.go_back()
+        self.assert_screen_focus("workout", "Moj fitness")
+        self.assertEqual(self.page.evaluate("window.navigationFocusEvents"), ["Moj fitness"])
+
+    def test_modal_focus_cancel_escape_accept_and_hidden_file_opener(self):
+        self.open(320)
+        self.open_delete_target()
+        self.page.set_viewport_size({"width":320,"height":400})
+        trigger=self.page.locator("#delete-workout")
+        trigger.scroll_into_view_if_needed()
+        before=self.page.evaluate("window.scrollY")
+        self.assertGreater(before,0)
+        original=self.snapshot()
+        trigger.click()
+        cancel=self.page.locator("#confirm button[value=cancel]")
+        expect(cancel).to_be_focused()
+        self.page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
+        self.assertLessEqual(abs(self.page.evaluate("window.scrollY")-before),1)
+        self.assertEqual(self.snapshot(),original)
+        trigger.click()
+        expect(cancel).to_be_focused()
+        cancel.press("Enter")
+        expect(trigger).to_be_focused()
+        trigger.click()
+        self.page.locator("#confirm-yes").press("Enter")
+        self.assert_screen_focus("history", "History")
+        self.page.locator("#history .back").click()
+        self.assert_screen_focus("workout", "Moj fitness")
+        self.menu("backup")
+        self.assert_screen_focus("backup", "Backup & restore")
+        data=self.snapshot()["data"]
+        fixture={"app":"moj-fitness","schemaVersion":1,"exportedAt":"2030-01-21T00:00:00.000Z","data":data}
+        self.page.locator("#restore-file").set_input_files({"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(fixture).encode()})
+        expect(cancel).to_be_focused()
+        cancel.click()
+        expect(self.page.locator("#choose-backup")).to_be_focused()
+        self.page.locator("#restore-file").set_input_files({"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(fixture).encode()})
+        expect(cancel).to_be_focused()
+        self.page.locator("#confirm-yes").click()
+        self.assert_screen_focus("history", "History")
+        self.assertEqual(self.snapshot()["data"],data)
 
     def test_stale_tab_save_does_not_overwrite_data_or_draft(self):
         self.open()
@@ -970,6 +1114,7 @@ class BrowserTests(unittest.TestCase):
             expect(self.page.locator("#workout")).to_be_visible()
             expect(self.page.locator("#notes")).to_have_value("Synthetic draft retained after failed delete")
             expect(self.page.locator("#delete-workout")).to_be_visible()
+            expect(self.page.locator("#delete-workout")).to_be_focused()
             self.assertEqual(self.page.evaluate("window.deleteAbortCount"),1)
             self.assertEqual(self.snapshot(),before)
         finally:
