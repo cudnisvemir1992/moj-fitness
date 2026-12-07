@@ -704,7 +704,8 @@ class BrowserTests(unittest.TestCase):
     def open_custom_management(self, name):
         toggle=self.page.locator('.custom-management summary[aria-label="Manage '+name+'"]')
         toggle.click()
-        panel=self.page.locator(".custom-management[open]").filter(has=toggle)
+        panel=toggle.locator("..")
+        expect(panel).to_have_attribute("open","")
         expect(panel).to_be_visible()
         return panel
 
