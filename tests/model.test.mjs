@@ -2,14 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   APP, BUILT_INS, CATEGORIES, DURATION, FIELDS, customExercise, decodeBackup, emptyData, emptyExercise,
-  emptyWorkout, encodeBackup, lastLogged, localDate, readField, stepField, summary, upsertWorkout, validDate, validateData
+  emptyWorkout, encodeBackup, lastLogged, localDate, readField, stepField, summary, upsertWorkout, validDate, validateData,
+  moveCustomExercise, removeCustomExercise
 } from '../model.mjs';
 
 const base = () => upsertWorkout(emptyData(), {...emptyWorkout('2024-02-29'), exercises: [emptyExercise('leg-press')]});
-test('catalog has 35 unique stable IDs across the seven categories', () => {
-  assert.equal(BUILT_INS.length, 35);
-  assert.equal(new Set(BUILT_INS.map(e => e.id)).size, 35);
-  assert.deepEqual(CATEGORIES.map(c => c.name), ['Legs', 'Back', 'Chest', 'Shoulders', 'Arms', 'Abs', 'Cardio']);
+test('catalog retains all old stable IDs and adds only two Glutes exercises', () => {
+  assert.equal(BUILT_INS.length, 37);
+  assert.equal(new Set(BUILT_INS.map(e => e.id)).size, 37);
+  assert.deepEqual(CATEGORIES.map(c => c.name), ['Legs', 'Glutes', 'Back', 'Chest', 'Shoulders', 'Arms', 'Abs', 'Cardio']);
+  assert.deepEqual(BUILT_INS.filter(e => e.categoryId === 'glutes'), [
+    {id:'cable-glute-kickback',name:'Cable Glute Kickback',categoryId:'glutes'},
+    {id:'frog-pumps',name:'Frog Pumps',categoryId:'glutes'}
+  ]);
+  assert.deepEqual(BUILT_INS.filter(e => e.categoryId !== 'glutes').map(e => e.id), [
+    'leg-press','leg-extension','seated-leg-curl','hip-abductor','hip-adductor','calf-raise','goblet-squat',
+    'lat-pulldown','seated-cable-row','dumbbell-row','back-extension','assisted-pull-up',
+    'machine-chest-press','pec-deck','dumbbell-bench-press','incline-dumbbell-bench-press','push-up',
+    'machine-shoulder-press','dumbbell-shoulder-press','dumbbell-lateral-raise','reverse-pec-deck',
+    'dumbbell-curl','cable-curl','hammer-curl','cable-triceps-pushdown','overhead-cable-triceps-extension',
+    'ab-crunch-machine','cable-crunch','plank','dead-bug','treadmill','stationary-bike','elliptical','rowing-machine','stair-climber'
+  ]);
 });
 test('calendar dates validate without normalizing impossible dates', () => {
   assert.equal(localDate(new Date(2024, 1, 29, 23, 59)), '2024-02-29');
@@ -51,6 +64,50 @@ test('custom names have stable IDs and normalized category-specific uniqueness',
   assert.equal(customExercise(emptyData(), custom).name, 'Synthetic Row');
   assert.throws(() => customExercise(emptyData(), {...custom, name: ' LAT  pulldown'}), /already exists/);
   assert.throws(() => customExercise(emptyData(), {...custom, categoryId: 'unknown'}), /valid/);
+});
+const customId = n => 'custom-00000000-0000-4000-8000-' + String(n).padStart(12,'0');
+test('moving an existing custom preserves name, ID, workouts and favorites and rejects conflicts', () => {
+  const used = {id:customId(1), name:'Hip Thrust', categoryId:'legs'};
+  const duplicate = {id:customId(2), name:'hip thrust', categoryId:'glutes'};
+  const builtInName = {id:customId(3), name:'Cable Glute Kickback', categoryId:'legs'};
+  const data = {...base(),customExercises:[used,duplicate,builtInName],pinnedIds:[used.id],
+    workouts:[{...emptyWorkout('2030-01-20'),exercises:[{exerciseId:used.id,sets:3,reps:12,weightKg:'22.5'}]}]};
+  const original = structuredClone(data);
+  assert.throws(() => moveCustomExercise(data,used.id,'glutes'), /already exists/);
+  assert.throws(() => moveCustomExercise(data,builtInName.id,'glutes'), /already exists/);
+  assert.throws(() => moveCustomExercise(data,'leg-press','glutes'), /Only custom/);
+  assert.throws(() => moveCustomExercise(data,used.id,'unknown'), /valid/);
+  assert.equal(moveCustomExercise(data,used.id,'legs'),data);
+  assert.deepEqual(data,original);
+  const unblocked = removeCustomExercise(data,duplicate.id);
+  const moved = moveCustomExercise(unblocked,used.id,'glutes');
+  assert.deepEqual(moved,{...unblocked,customExercises:[{...used,categoryId:'glutes'},builtInName]});
+  assert.deepEqual(validateData(moved),moved);
+});
+test('only unused customs can be removed; pins are removed together and history stays intact', () => {
+  const used={id:customId(1),name:'Synthetic used',categoryId:'legs'};
+  const unused={id:customId(2),name:'Synthetic unused',categoryId:'glutes'};
+  const data={...base(),customExercises:[used,unused],pinnedIds:[used.id,unused.id,'leg-press'],
+    workouts:[{...emptyWorkout('2030-01-20'),exercises:[emptyExercise(used.id)]}]};
+  const original=structuredClone(data);
+  assert.throws(()=>removeCustomExercise(data,'leg-press'),/Only custom/);
+  assert.throws(()=>removeCustomExercise(data,used.id),/saved workout/);
+  assert.throws(()=>removeCustomExercise(data,unused.id,[unused.id]),/current workout draft/);
+  const next=removeCustomExercise(data,unused.id);
+  assert.deepEqual(next,{...data,customExercises:[used],pinnedIds:[used.id,'leg-press']});
+  assert.deepEqual(data,original);
+  assert.deepEqual(validateData(next),next);
+});
+test('legacy schema 1 backups with custom Glute names in Legs import without automatic moves', () => {
+  const customExercises=['Hip Thrust','Glute Bridge','Glute Bridge Machine','Cable Glute Kickback','Frog Pumps']
+    .map((name,i)=>({id:customId(i+1),name,categoryId:'legs'}));
+  const data={...base(),customExercises,pinnedIds:[customExercises[0].id],
+    workouts:[{...emptyWorkout('2030-01-20'),exercises:[emptyExercise(customExercises[0].id)]}]};
+  const raw=JSON.stringify({app:APP,schemaVersion:1,exportedAt:'2030-01-21T00:00:00.000Z',data});
+  assert.deepEqual(decodeBackup(raw),data);
+  const changed=moveCustomExercise(data,customExercises[0].id,'glutes');
+  assert.deepEqual(decodeBackup(encodeBackup(changed)),changed);
+  assert.equal(JSON.parse(encodeBackup(changed)).schemaVersion,1);
 });
 test('last logged skips blank and current/future workouts without filling fields', () => {
   const weight = value => ({...emptyExercise('leg-press'), weightKg: value});

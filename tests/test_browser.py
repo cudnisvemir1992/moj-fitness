@@ -177,7 +177,8 @@ class BrowserTests(unittest.TestCase):
         self.seed({
             "workouts": [{"date":"2030-01-30","durationMinutes":45,"notes":"Synthetic prior workout",
                 "exercises":[{"exerciseId":"leg-press","sets":3,"reps":12,"weightKg":"100"}]}],
-            "customExercises": [], "pinnedIds":["leg-press","lat-pulldown","machine-chest-press","seated-cable-row"]})
+            "customExercises":[{"id":"custom-00000000-0000-4000-8000-000000000001","name":"Hip Thrust","categoryId":"glutes"}],
+            "pinnedIds":["leg-press","lat-pulldown","machine-chest-press","seated-cable-row"]})
         before = self.snapshot()
         self.page.locator("#add-exercise").click()
         self.page.get_by_role("button", name="Select Leg Press", exact=True).click()
@@ -248,6 +249,11 @@ class BrowserTests(unittest.TestCase):
         self.menu("catalog")
         self.assert_hip_catalog_rows()
         self.screenshot("catalog", width)
+        self.catalog_category("Glutes")
+        expect(self.page.locator("#catalog-list .catalog-row > span")).to_have_text(["Cable Glute Kickback","Frog Pumps","Hip Thrust"])
+        self.screenshot("catalog-glutes", width)
+        self.open_custom_management("Hip Thrust")
+        self.screenshot("catalog-glutes-management", width)
         self.assertEqual(self.snapshot(), before)
         self.page.locator("#nav-back").click()
         expect(self.page.locator("#workout")).to_be_visible()
@@ -366,7 +372,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v7.2", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -573,7 +579,7 @@ class BrowserTests(unittest.TestCase):
 
     def verify_cache_upgrade(self, baseline, old_version):
         # Serve the team's actual deployed older app, then update the same
-        # local origin to v7.2. All records are synthetic fixtures.
+        # local origin to v8. All records are synthetic fixtures.
         old_cache=f"moj-fitness-shell-v{old_version}"
         files=["index.html","styles.css","app.mjs","model.mjs","storage.mjs","manifest.webmanifest","sw.js",
                "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-192.png","icons/icon-maskable-512.png"]
@@ -584,7 +590,7 @@ class BrowserTests(unittest.TestCase):
         self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        if old_version in (7, "7.1"):
+        if old_version in (7, "7.1", "7.2"):
             self.menu("catalog")
             self.page.get_by_role("button",name="Pin Leg Extension",exact=True).click()
             expect(self.page.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
@@ -612,7 +618,7 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v7.2",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
         elif old_version == 6:
@@ -622,7 +628,10 @@ class BrowserTests(unittest.TestCase):
             expect(self.page.locator("#add-all")).to_have_count(0)
         else:
             expect(self.page.locator("#add-all")).to_have_count(1)
-            expect(self.page.locator("#page-title")).not_to_have_attribute("tabindex", "-1")
+            if old_version == "7.2":
+                expect(self.page.locator("#page-title")).to_have_attribute("tabindex", "-1")
+            else:
+                expect(self.page.locator("#page-title")).not_to_have_attribute("tabindex", "-1")
         self.assertEqual(self.snapshot(),saved)
         new_worker=self.context.service_workers[-1]
         self.page.close()
@@ -631,7 +640,7 @@ class BrowserTests(unittest.TestCase):
                 if(!(await caches.keys()).includes(oldCache)) return true;
                 await new Promise(r=>setTimeout(r,100));
             }
-            throw new Error('v7.2 activation did not finish');
+            throw new Error('v8 activation did not finish');
         }""", old_cache)
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
@@ -646,7 +655,7 @@ class BrowserTests(unittest.TestCase):
         self.page.reload()
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         self.assertEqual(self.snapshot(),saved)
-        if old_version in (7, "7.1"):
+        if old_version in (7, "7.1", "7.2"):
             self.page.locator("#add-exercise").click()
             expect(self.page.get_by_role("button",name="Select Synthetic upgrade custom",exact=True)).to_be_visible()
             self.page.locator("#add-all").click()
@@ -670,6 +679,246 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#page-title")).to_have_attribute("tabindex", "-1")
         self.page.locator("#nav-back").click()
         self.assert_screen_focus("workout", "Moj fitness")
+
+    def test_upgrade_from_v72_keeps_legacy_custom_and_browses_glutes_offline(self):
+        self.verify_cache_upgrade("4b28017900b3578df45aea590408a4c0a15060fb", "7.2")
+        self.page.locator("#add-categories").get_by_role("button",name="Glutes",exact=True).click()
+        expect(self.page.locator("#choices button")).to_have_count(2)
+        expect(self.page.get_by_role("button",name="Select Cable Glute Kickback",exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button",name="Select Frog Pumps",exact=True)).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["customExercises"][0]["categoryId"],"legs")
+
+    def catalog_category(self, name):
+        self.page.locator("#categories").get_by_role("button",name=name,exact=True).click()
+        expect(self.page.locator("#categories").get_by_role("button",name=name,exact=True)).to_have_attribute("aria-pressed","true")
+
+    def custom_fixture(self):
+        customs=[{"id":f"custom-00000000-0000-4000-8000-{i:012d}","name":name,"categoryId":category}
+                 for i,(name,category) in enumerate([
+                     ("Hip Thrust","legs"),("Glute Bridge","legs"),("Glute Bridge Machine","legs"),
+                     ("Cable Glute Kickback","legs"),("Synthetic unused","glutes")],1)]
+        return {"customExercises":customs,"pinnedIds":[customs[0]["id"],customs[4]["id"],"leg-press"],
+                "workouts":[{"date":"2030-01-20","durationMinutes":45,"notes":"Synthetic historical workout",
+                             "exercises":[{"exerciseId":customs[0]["id"],"sets":3,"reps":10,"weightKg":"27.5"}]}]}
+
+    def open_custom_management(self, name):
+        toggle=self.page.get_by_role("button",name="Manage "+name,exact=True)
+        toggle.click()
+        panel=self.page.locator(".custom-management[open]").filter(has=toggle)
+        expect(panel).to_be_visible()
+        return panel
+
+    def test_move_legacy_custom_with_history_favorite_cancel_and_backup_roundtrip(self):
+        self.open()
+        data=self.custom_fixture()
+        # Import a real schema-1 shape identical to the older application.
+        legacy={**data,"customExercises":[{**e,"categoryId":"legs"} for e in data["customExercises"]]}
+        self.menu("backup")
+        fixture={"app":"moj-fitness","schemaVersion":1,"exportedAt":"2030-01-21T00:00:00.000Z","data":legacy}
+        self.page.locator("#restore-file").set_input_files({"name":"synthetic-old.json","mimeType":"application/json","buffer":json.dumps(fixture).encode()})
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        before=self.snapshot()
+        self.assertEqual(before["data"],legacy)
+        self.back_from_history()
+        self.menu("catalog")
+        self.catalog_category("Glutes")
+        expect(self.page.locator("#catalog-list .catalog-row > span")).to_have_text(["Cable Glute Kickback","Frog Pumps"])
+        self.catalog_category("Legs")
+        panel=self.open_custom_management("Hip Thrust")
+        panel.locator("select").select_option("glutes")
+        panel.get_by_role("button",name="Cancel",exact=True).click()
+        self.assertEqual(self.snapshot(),before)
+        panel=self.open_custom_management("Hip Thrust")
+        expect(panel.locator("select")).to_have_value("legs")
+        panel.locator("select").select_option("glutes")
+        panel.get_by_role("button",name="Save category",exact=True).click()
+        expect(self.page.locator("#message")).to_have_text("Hip Thrust moved to Glutes.")
+        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**legacy,
+            "customExercises":[{**legacy["customExercises"][0],"categoryId":"glutes"},*legacy["customExercises"][1:]]}})
+        expect(self.page.get_by_role("button",name="Unpin Hip Thrust",exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button",name="Manage Hip Thrust",exact=True)).to_be_focused()
+        self.catalog_category("Legs")
+        expect(self.page.get_by_role("button",name="Manage Hip Thrust",exact=True)).to_have_count(0)
+        expect(self.page.get_by_role("button",name="Manage Glute Bridge",exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button",name="Manage Glute Bridge Machine",exact=True)).to_be_visible()
+        self.page.locator("#nav-back").click()
+        self.menu("history")
+        self.page.locator("#sessions summary").click()
+        expect(self.page.locator("#sessions details[open] li")).to_contain_text("Hip Thrust")
+        expect(self.page.locator("#sessions details[open] li")).to_contain_text("3 × 10 · 27,5 kg")
+        self.back_from_history()
+        self.page.locator("#add-exercise").click()
+        expect(self.page.get_by_role("button",name="Select Hip Thrust",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Select Hip Thrust",exact=True).click()
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#last-logged")).to_contain_text("27,5 kg")
+        self.page.locator("#cancel-exercise").click()
+        self.page.locator("#nav-back").click()
+        self.menu("backup")
+        with self.page.expect_download() as download:
+            self.page.locator("#export").click()
+        exported=json.loads(download.value.path().read_text())
+        self.assertEqual(exported["schemaVersion"],1)
+        self.assertEqual(exported["data"],self.snapshot()["data"])
+
+    def test_custom_move_rejects_builtin_and_custom_name_collisions(self):
+        self.open()
+        data=self.custom_fixture()
+        data["customExercises"].append({"id":"custom-00000000-0000-4000-8000-000000000006","name":"HIP THRUST","categoryId":"glutes"})
+        self.seed(data)
+        before=self.snapshot()
+        self.menu("catalog")
+        for name in ("Hip Thrust","Cable Glute Kickback"):
+            panel=self.open_custom_management(name)
+            panel.locator("select").select_option("glutes")
+            panel.get_by_role("button",name="Save category",exact=True).click()
+            expect(panel.locator(".error")).to_contain_text("already exists")
+            self.assertEqual(self.snapshot(),before)
+            panel.get_by_role("button",name="Cancel",exact=True).click()
+
+    def test_glutes_builtins_can_be_selected_saved_and_restored(self):
+        self.open(320)
+        self.page.locator("#add-exercise").click()
+        self.page.locator("#add-all").click()
+        self.page.locator("#add-categories").get_by_role("button",name="Glutes",exact=True).click()
+        expect(self.page.locator("#choices button")).to_have_count(2)
+        for i,name in enumerate(("Cable Glute Kickback","Frog Pumps")):
+            if i:
+                self.page.locator("#add-exercise").click()
+                self.page.locator("#add-all").click()
+                self.page.locator("#add-categories").get_by_role("button",name="Glutes",exact=True).click()
+            self.page.get_by_role("button",name="Select "+name,exact=True).click()
+            self.page.locator("#add-confirm").click()
+            self.page.locator("#metrics input").first.fill("2")
+            self.confirm_exercise()
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        saved=self.snapshot()
+        self.assertEqual([e["exerciseId"] for e in saved["data"]["workouts"][0]["exercises"]],
+                         ["cable-glute-kickback","frog-pumps"])
+        self.page.reload()
+        expect(self.page.locator("#selected")).to_contain_text("Cable Glute Kickback")
+        expect(self.page.locator("#selected")).to_contain_text("Frog Pumps")
+        self.assertEqual(self.snapshot(),saved)
+
+    def test_custom_deletion_cancel_unused_atomic_favorite_and_history_protection(self):
+        self.open()
+        data=self.custom_fixture()
+        self.seed(data)
+        before=self.snapshot()
+        self.menu("catalog")
+        expect(self.page.get_by_role("button",name="Manage Leg Press",exact=True)).to_have_count(0)
+        panel=self.open_custom_management("Hip Thrust")
+        panel.get_by_role("button",name="Delete Hip Thrust",exact=True).click()
+        expect(panel.locator(".error")).to_contain_text("saved workout")
+        expect(self.page.locator("#confirm")).to_be_hidden()
+        self.assertEqual(self.snapshot(),before)
+        self.catalog_category("Glutes")
+        panel=self.open_custom_management("Synthetic unused")
+        trigger=panel.get_by_role("button",name="Delete Synthetic unused",exact=True)
+        trigger.click()
+        expect(self.page.locator("#confirm-message")).to_contain_text("Synthetic unused")
+        expect(self.page.locator("#confirm button[value=cancel]")).to_be_focused()
+        self.page.locator("#confirm button[value=cancel]").click()
+        expect(trigger).to_be_focused()
+        self.assertEqual(self.snapshot(),before)
+        trigger.click()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#message")).to_have_text("Synthetic unused deleted.")
+        expect(self.page.get_by_role("button",name="Manage Synthetic unused",exact=True)).to_have_count(0)
+        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**data,
+            "customExercises":data["customExercises"][:-1],"pinnedIds":[data["pinnedIds"][0],"leg-press"]}})
+        self.page.locator("#nav-back").click()
+        self.page.locator("#add-exercise").click()
+        expect(self.page.get_by_role("button",name="Select Synthetic unused",exact=True)).to_have_count(0)
+        expect(self.page.get_by_role("button",name="Select Hip Thrust",exact=True)).to_be_visible()
+
+    def test_custom_delete_blocked_by_draft_even_if_not_in_saved_history(self):
+        self.open()
+        self.seed(self.custom_fixture())
+        before=self.snapshot()
+        self.select_exercise("Glute Bridge").locator("input").nth(2).fill("12,5")
+        self.confirm_exercise()
+        self.menu("catalog")
+        panel=self.open_custom_management("Glute Bridge")
+        panel.get_by_role("button",name="Delete Glute Bridge",exact=True).click()
+        expect(panel.locator(".error")).to_contain_text("current workout draft")
+        self.assertEqual(self.snapshot(),before)
+        # Moving is permitted and must not discard the draft.
+        panel.locator("select").select_option("glutes")
+        panel.get_by_role("button",name="Save category",exact=True).click()
+        expect(self.page.locator("#message")).to_have_text("Glute Bridge moved to Glutes.")
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#selected")).to_contain_text("Glute Bridge")
+        expect(self.page.locator("#selected")).to_contain_text("12,5 kg")
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        self.assertEqual(self.snapshot()["data"]["workouts"][-1]["exercises"][0]["exerciseId"],before["data"]["customExercises"][1]["id"])
+
+    def test_custom_move_and_delete_abort_real_indexeddb_transaction(self):
+        self.open()
+        data=self.custom_fixture()
+        self.seed(data)
+        before=self.snapshot()
+        self.menu("catalog")
+        self.page.evaluate("""() => {
+            const original = IDBObjectStore.prototype.put;
+            window.customAbortCount = 0;
+            IDBObjectStore.prototype.put = function(value, key) {
+                const request = original.call(this, value, key);
+                if (key === 'snapshot') { window.customAbortCount++; this.transaction.abort(); }
+                return request;
+            };
+            window.restoreCustomPut = () => { IDBObjectStore.prototype.put = original; };
+        }""")
+        try:
+            panel=self.open_custom_management("Glute Bridge")
+            panel.locator("select").select_option("glutes")
+            panel.get_by_role("button",name="Save category",exact=True).click()
+            expect(self.page.locator("#message")).to_contain_text("existing saved data is unchanged")
+            self.assertEqual(self.snapshot(),before)
+            expect(panel).to_be_visible()
+            self.catalog_category("Glutes")
+            panel=self.open_custom_management("Synthetic unused")
+            panel.get_by_role("button",name="Delete Synthetic unused",exact=True).click()
+            self.page.locator("#confirm-yes").click()
+            self.page.wait_for_function("window.customAbortCount === 2")
+            expect(self.page.locator("#message")).to_contain_text("existing saved data is unchanged")
+            expect(self.page.locator("#main")).not_to_have_attribute("inert","")
+            self.assertEqual(self.snapshot(),before)
+            self.assertEqual(self.page.evaluate("window.customAbortCount"),2)
+            expect(panel.get_by_role("button",name="Delete Synthetic unused",exact=True)).to_be_focused()
+        finally:
+            self.page.evaluate("window.restoreCustomPut()")
+
+    def test_custom_delete_conflict_after_confirmation_keeps_newer_reference(self):
+        self.open()
+        data=self.custom_fixture()
+        self.seed(data)
+        before=self.snapshot()
+        self.menu("catalog")
+        self.catalog_category("Glutes")
+        panel=self.open_custom_management("Synthetic unused")
+        panel.get_by_role("button",name="Delete Synthetic unused",exact=True).click()
+        other=self.context.new_page()
+        other.goto(self.url)
+        expect(other.locator("#main")).not_to_have_attribute("inert","")
+        other.locator("#add-exercise").click()
+        other.get_by_role("button",name="Select Synthetic unused",exact=True).click()
+        other.locator("#add-confirm").click()
+        other.locator("#confirm-exercise").click()
+        other.locator("#save").click()
+        expect(other.locator("#history")).to_be_visible()
+        other.close()
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#message")).to_contain_text("Nothing was overwritten.")
+        after=self.snapshot()
+        self.assertEqual(after["revision"],before["revision"]+1)
+        self.assertEqual(after["data"]["customExercises"],before["data"]["customExercises"])
+        self.assertEqual(after["data"]["pinnedIds"],before["data"]["pinnedIds"])
+        self.assertEqual(after["data"]["workouts"][0],before["data"]["workouts"][0])
+        self.assertEqual(after["data"]["workouts"][-1]["exercises"][0]["exerciseId"],data["customExercises"][-1]["id"])
 
     def assert_screen_focus(self, screen, title):
         expect(self.page.locator("#" + screen)).to_be_visible()
@@ -933,8 +1182,8 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
         self.page.locator("#add-all").click()
         categories = self.page.locator("#add-categories")
-        expect(categories.locator("button")).to_have_text(["Legs","Back","Chest","Shoulders","Arms","Abs","Cardio"])
-        for category,name in [("Legs","Synthetic category exercise"),("Back","Lat Pulldown"),
+        expect(categories.locator("button")).to_have_text(["Legs","Glutes","Back","Chest","Shoulders","Arms","Abs","Cardio"])
+        for category,name in [("Legs","Synthetic category exercise"),("Glutes","Frog Pumps"),("Back","Lat Pulldown"),
                               ("Chest","Pec Deck"),("Shoulders","Dumbbell Shoulder Press"),
                               ("Arms","Hammer Curl"),("Abs","Dead Bug"),("Cardio","Treadmill")]:
             chip=categories.get_by_role("button",name=category,exact=True)
