@@ -181,7 +181,14 @@ class BrowserTests(unittest.TestCase):
         before = self.snapshot()
         self.page.locator("#add-exercise").click()
         self.page.get_by_role("button", name="Select Leg Press", exact=True).click()
-        self.screenshot("add", width)
+        self.screenshot("add-favorites", width)
+        self.page.locator("#add-all").click()
+        expect(self.page.locator("#add-categories")).to_be_visible()
+        self.page.locator("#add-categories").get_by_role("button", name="Legs", exact=True).click()
+        expect(self.page.get_by_role("button",name="Select Hip Adductor",exact=True)).to_be_visible()
+        self.screenshot("add-all", width)
+        self.page.locator("#add-favorites").click()
+        expect(self.page.locator("#add-categories")).to_be_hidden()
         self.page.locator("#custom summary").click()
         self.page.locator('#custom-form input[name="exerciseName"]').fill("Synthetic example")
         self.screenshot("add-custom", width)
@@ -359,7 +366,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v7", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7.1", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -442,11 +449,17 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#selected li")).to_have_count(1)
         self.page.locator("#add-exercise").click()
         self.page.get_by_role("button",name="Select Leg Extension",exact=True).click()
-        self.page.locator("#view-catalog").click()
-        expect(self.page.locator("#catalog")).to_be_visible()
+        self.page.locator("#add-all").click()
+        self.page.locator("#add-categories").get_by_role("button",name="Back",exact=True).click()
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        self.page.go_back()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.menu("catalog")
         self.page.get_by_role("button",name="Unpin Leg Extension",exact=True).click()
         expect(self.page.get_by_role("button",name="Pin Leg Extension",exact=True)).to_be_visible()
         self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.page.locator("#add-exercise").click()
         expect(self.page.locator("#add")).to_be_visible()
         expect(self.page.locator("#add-confirm")).to_be_disabled()
         self.page.locator("#nav-back").click()
@@ -560,7 +573,7 @@ class BrowserTests(unittest.TestCase):
 
     def verify_cache_upgrade(self, baseline, old_version):
         # Serve the team's actual deployed older app, then update the same
-        # local origin to v7. The only record is a synthetic fixture.
+        # local origin to v7.1. All records are synthetic fixtures.
         old_cache=f"moj-fitness-shell-v{old_version}"
         files=["index.html","styles.css","app.mjs","model.mjs","storage.mjs","manifest.webmanifest","sw.js",
                "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-192.png","icons/icon-maskable-512.png"]
@@ -571,6 +584,18 @@ class BrowserTests(unittest.TestCase):
         self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
+        if old_version == 7:
+            self.menu("catalog")
+            self.page.get_by_role("button",name="Pin Leg Extension",exact=True).click()
+            expect(self.page.get_by_role("button",name="Unpin Leg Extension",exact=True)).to_be_visible()
+            self.page.locator("#custom summary").click()
+            self.page.locator('#custom-form input[name="exerciseName"]').fill("Synthetic upgrade custom")
+            self.page.locator("#custom-form button[type=submit]").click()
+            expect(self.page.get_by_role("button",name="Pin Synthetic upgrade custom",exact=True)).to_be_visible()
+            self.page.get_by_role("button",name="Pin Synthetic upgrade custom",exact=True).click()
+            expect(self.page.get_by_role("button",name="Unpin Synthetic upgrade custom",exact=True)).to_be_visible()
+            self.page.locator("#nav-back").click()
+            expect(self.page.locator("#workout")).to_be_visible()
         # Use the original UI of each baseline, not synthesized saved storage.
         if old_version == 5:
             self.page.locator("#add-exercise").click()
@@ -587,11 +612,14 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v7",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v7.1",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
-        else:
+        elif old_version == 6:
             expect(self.page.locator("#delete-workout")).to_have_count(0)
+        else:
+            expect(self.page.locator("#view-catalog")).to_have_count(1)
+            expect(self.page.locator("#add-all")).to_have_count(0)
         self.assertEqual(self.snapshot(),saved)
         new_worker=self.context.service_workers[-1]
         self.page.close()
@@ -600,7 +628,7 @@ class BrowserTests(unittest.TestCase):
                 if(!(await caches.keys()).includes(oldCache)) return true;
                 await new Promise(r=>setTimeout(r,100));
             }
-            throw new Error('v7 activation did not finish');
+            throw new Error('v7.1 activation did not finish');
         }""", old_cache)
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
@@ -608,18 +636,30 @@ class BrowserTests(unittest.TestCase):
         self.page.goto(self.url)
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         expect(self.page.locator("#add-confirm")).to_have_count(1)
+        expect(self.page.locator("#add-all")).to_have_count(1)
         expect(self.page.locator("#delete-workout")).to_be_visible()
         self.assertEqual(self.snapshot(),saved)
         self.context.set_offline(True)
         self.page.reload()
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         self.assertEqual(self.snapshot(),saved)
+        if old_version == 7:
+            self.page.locator("#add-exercise").click()
+            expect(self.page.get_by_role("button",name="Select Synthetic upgrade custom",exact=True)).to_be_visible()
+            self.page.locator("#add-all").click()
+            expect(self.page.get_by_role("button",name="Select Leg Extension",exact=True)).to_be_visible()
+            expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
+            expect(self.page.get_by_role("button",name="Select Synthetic upgrade custom",exact=True)).to_be_visible()
+            self.assertEqual(self.snapshot(),saved)
 
     def test_cache_update_waits_for_old_client_and_keeps_data(self):
         self.verify_cache_upgrade("0abb0a5cfc8af7c48c6dbed185a0f682e817067c", 5)
 
     def test_upgrade_from_v6_keeps_data(self):
         self.verify_cache_upgrade("1c0ba14bc97239e170d0a3d06a1dec1565970da7", 6)
+
+    def test_upgrade_from_v7_keeps_workout_custom_exercises_and_favorites(self):
+        self.verify_cache_upgrade("c6d6d388620b27d1ca50f459c99a96bc955d9fc5", 7)
 
     def test_stale_tab_save_does_not_overwrite_data_or_draft(self):
         self.open()
@@ -675,10 +715,14 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#choices-title")).to_have_text("Favorites")
         expect(self.page.locator("#no-match")).to_have_text("No favorite exercises yet.")
         expect(self.page.locator("#choices li")).to_have_count(0)
-        self.page.locator("#view-catalog").click()
+        self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.menu("catalog")
         self.page.get_by_role("button",name="Pin Leg Press",exact=True).click()
         expect(self.page.get_by_role("button",name="Unpin Leg Press",exact=True)).to_be_visible()
         self.page.locator("#nav-back").click()
+        expect(self.page.locator("#workout")).to_be_visible()
+        self.page.locator("#add-exercise").click()
         expect(self.page.locator("#choices li")).to_have_count(1)
         expect(self.page.get_by_role("button",name="Select Leg Press",exact=True)).to_be_visible()
         expect(self.page.get_by_role("button",name="Select Lat Pulldown",exact=True)).to_have_count(0)
@@ -694,6 +738,98 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.get_by_role("button",name="Select Lat Pulldown (already added)",exact=True)).to_be_disabled()
         expect(self.page.locator("#add-confirm")).to_be_disabled()
         self.assertEqual(self.snapshot()["data"]["workouts"],before["data"]["workouts"])
+
+    def test_browse_nonfavorite_without_search_save_and_restore_history(self):
+        self.open(320)
+        self.seed({"workouts": [], "customExercises": [], "pinnedIds": ["lat-pulldown"]})
+        before = self.snapshot()
+        self.page.locator("#add-exercise").click()
+        expect(self.page.locator("#add-favorites")).to_have_attribute("aria-pressed", "true")
+        expect(self.page.locator("#view-catalog")).to_have_count(0)
+        expect(self.page.get_by_role("button",name="Select Leg Extension",exact=True)).to_have_count(0)
+        self.page.locator("#add-all").click()
+        expect(self.page.locator("#add-all")).to_have_attribute("aria-pressed", "true")
+        self.page.locator("#add-categories").get_by_role("button",name="Legs",exact=True).click()
+        choice = self.page.get_by_role("button",name="Select Leg Extension",exact=True)
+        choice.click()
+        expect(choice).to_have_attribute("aria-pressed","true")
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        self.assertEqual(self.snapshot(),before)
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#exercise-title")).to_have_text("Leg Extension")
+        expect(self.page.locator("#selected li")).to_have_count(0)
+        for i,value in enumerate(("3","12","17,5")):
+            self.page.locator("#metrics input").nth(i).fill(value)
+        self.confirm_exercise()
+        expect(self.page.locator("#selected .card-copy")).to_have_text("Leg Extension3 × 12 · 17,5 kg")
+        self.assertEqual(self.snapshot(),before)
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        expect(self.page.locator("#sessions details[open] li")).to_contain_text("3 × 12 · 17,5 kg")
+        self.assertEqual(self.snapshot()["data"]["workouts"][0]["exercises"],
+                         [{"exerciseId":"leg-extension","sets":3,"reps":12,"weightKg":"17.5"}])
+        self.page.reload()
+        self.menu("history")
+        self.page.locator("#sessions summary").click()
+        self.page.get_by_role("button",name="Edit workout",exact=True).click()
+        expect(self.page.locator("#selected")).to_contain_text("Leg Extension")
+        expect(self.page.locator("#selected")).to_contain_text("3 × 12 · 17,5 kg")
+
+    def test_picker_categories_global_partial_search_cancel_and_duplicates(self):
+        self.open(360)
+        self.seed({"workouts":[],"pinnedIds":["leg-press"],
+                   "customExercises":[{"id":"custom-00000000-0000-4000-8000-000000000001",
+                                        "name":"Synthetic category exercise","categoryId":"legs"}]})
+        before=self.snapshot()
+        self.add_leg_press().locator("input").nth(2).fill("22,5")
+        self.confirm_exercise()
+        self.page.locator("#note-details summary").click()
+        self.page.locator("#notes").fill("Synthetic retained draft")
+        self.page.locator("#add-exercise").click()
+        expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
+        self.page.locator("#add-all").click()
+        categories = self.page.locator("#add-categories")
+        expect(categories.locator("button")).to_have_text(["Legs","Back","Chest","Shoulders","Arms","Abs","Cardio"])
+        for category,name in [("Legs","Synthetic category exercise"),("Back","Lat Pulldown"),
+                              ("Chest","Pec Deck"),("Shoulders","Dumbbell Shoulder Press"),
+                              ("Arms","Hammer Curl"),("Abs","Dead Bug"),("Cardio","Treadmill")]:
+            chip=categories.get_by_role("button",name=category,exact=True)
+            chip.click()
+            expect(chip).to_have_attribute("aria-pressed","true")
+            expect(self.page.get_by_role("button",name="Select "+name,exact=True)).to_be_visible()
+            if category != "Legs":
+                expect(self.page.get_by_role("button",name="Select Synthetic category exercise",exact=True)).to_have_count(0)
+        self.page.get_by_role("button",name="Select Treadmill",exact=True).click()
+        categories.get_by_role("button",name="Legs",exact=True).click()
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
+        expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
+        self.page.locator("#search").fill("pulld")
+        expect(self.page.get_by_role("button",name="Select Lat Pulldown",exact=True)).to_be_visible()
+        expect(categories).to_be_hidden()
+        self.page.locator("#add-favorites").click()
+        expect(self.page.get_by_role("button",name="Select Lat Pulldown",exact=True)).to_be_visible()
+        self.page.locator("#search").fill("")
+        expect(self.page.locator("#choices li")).to_have_count(1)
+        self.page.locator("#add-all").click()
+        self.page.get_by_role("button",name="Select Leg Extension",exact=True).click()
+        self.page.locator("#add-confirm").click()
+        self.page.locator("#metrics input").nth(2).fill("99")
+        self.page.locator("#cancel-exercise").click()
+        expect(self.page.locator("#add-all")).to_have_attribute("aria-pressed","true")
+        self.page.locator("#add-confirm").click()
+        expect(self.page.locator("#metrics input").nth(2)).to_have_value("")
+        self.page.once("dialog",lambda d:d.accept())
+        self.page.go_back()
+        expect(self.page.locator("#add")).to_be_visible()
+        self.page.go_back()
+        expect(self.page.locator("#workout")).to_be_visible()
+        expect(self.page.locator("#selected li")).to_have_count(1)
+        expect(self.page.locator("#selected")).to_contain_text("22,5 kg")
+        expect(self.page.locator("#notes")).to_have_value("Synthetic retained draft")
+        self.assertEqual(self.snapshot(),before)
+        self.page.locator("#add-exercise").click()
+        expect(self.page.locator("#add-favorites")).to_have_attribute("aria-pressed","true")
+        expect(self.page.locator("#add-confirm")).to_be_disabled()
 
     def test_add_custom_from_add_screen_requires_explicit_confirmation(self):
         self.open()
