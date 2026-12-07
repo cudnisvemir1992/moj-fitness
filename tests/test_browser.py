@@ -702,7 +702,7 @@ class BrowserTests(unittest.TestCase):
                              "exercises":[{"exerciseId":customs[0]["id"],"sets":3,"reps":10,"weightKg":"27.5"}]}]}
 
     def open_custom_management(self, name):
-        toggle=self.page.get_by_role("button",name="Manage "+name,exact=True)
+        toggle=self.page.locator('.custom-management summary[aria-label="Manage '+name+'"]')
         toggle.click()
         panel=self.page.locator(".custom-management[open]").filter(has=toggle)
         expect(panel).to_be_visible()
@@ -737,11 +737,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**legacy,
             "customExercises":[{**legacy["customExercises"][0],"categoryId":"glutes"},*legacy["customExercises"][1:]]}})
         expect(self.page.get_by_role("button",name="Unpin Hip Thrust",exact=True)).to_be_visible()
-        expect(self.page.get_by_role("button",name="Manage Hip Thrust",exact=True)).to_be_focused()
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Hip Thrust"]')).to_be_focused()
         self.catalog_category("Legs")
-        expect(self.page.get_by_role("button",name="Manage Hip Thrust",exact=True)).to_have_count(0)
-        expect(self.page.get_by_role("button",name="Manage Glute Bridge",exact=True)).to_be_visible()
-        expect(self.page.get_by_role("button",name="Manage Glute Bridge Machine",exact=True)).to_be_visible()
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Hip Thrust"]')).to_have_count(0)
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Glute Bridge"]')).to_be_visible()
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Glute Bridge Machine"]')).to_be_visible()
         self.page.locator("#nav-back").click()
         self.menu("history")
         self.page.locator("#sessions summary").click()
@@ -808,7 +808,7 @@ class BrowserTests(unittest.TestCase):
         self.seed(data)
         before=self.snapshot()
         self.menu("catalog")
-        expect(self.page.get_by_role("button",name="Manage Leg Press",exact=True)).to_have_count(0)
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Leg Press"]')).to_have_count(0)
         panel=self.open_custom_management("Hip Thrust")
         panel.get_by_role("button",name="Delete Hip Thrust",exact=True).click()
         expect(panel.locator(".error")).to_contain_text("saved workout")
@@ -826,7 +826,7 @@ class BrowserTests(unittest.TestCase):
         trigger.click()
         self.page.locator("#confirm-yes").click()
         expect(self.page.locator("#message")).to_have_text("Synthetic unused deleted.")
-        expect(self.page.get_by_role("button",name="Manage Synthetic unused",exact=True)).to_have_count(0)
+        expect(self.page.locator('.custom-management summary[aria-label="Manage Synthetic unused"]')).to_have_count(0)
         self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**data,
             "customExercises":data["customExercises"][:-1],"pinnedIds":[data["pinnedIds"][0],"leg-press"]}})
         self.page.locator("#nav-back").click()
