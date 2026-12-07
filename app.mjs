@@ -1,7 +1,7 @@
 import {
   CATEGORIES, DURATION, FIELDS, allExercises, customExercise, decodeBackup, displayDate,
   emptyExercise, emptyWorkout, encodeBackup, fieldText, lastLogged, localDate,
-  readField, summary, upsertWorkout, validDate
+  readField, summary, upsertWorkout, validDate, moveCustomExercise, removeCustomExercise
 } from './model.mjs';
 import {ConflictError, openDb, readSnapshot, writeSnapshot} from './storage.mjs';
 
@@ -15,6 +15,7 @@ const confirmDialog = byId('confirm'), restoreFile = byId('restore-file');
 const pages = ['workout', 'editor', 'add', 'catalog', 'history', 'backup'];
 let db, snapshot, draft, ready = false, busy = false, dirty = false;
 let followsToday = true, pendingDelete = false;
+let pendingCustomDelete = false;
 let editSession = null, chosenId = '', catalogCategory = CATEGORIES[0].id, nextId = 0;
 let addMode = 'favorites', addCategory = CATEGORIES[0].id;
 
@@ -442,9 +443,92 @@ function renderCatalog() {
     star.dataset.exerciseId = exercise.id;
     star.addEventListener('click', () => pin(exercise.id));
     row.append(element('span', exercise.name), star);
+    if (snapshot.data.customExercises.some(item => item.id === exercise.id)) {
+      row.classList.add('custom-row');
+      row.append(customManagement(exercise));
+    }
     return row;
   }));
   byId('catalog-empty').hidden = !!list.length;
+}
+function customManagement(exercise) {
+  const panel = element('details', null, 'custom-management');
+  panel.dataset.exerciseId = exercise.id;
+  const toggle = element('summary', 'Manage custom exercise');
+  aria(toggle, 'label', 'Manage ' + exercise.name);
+  const form = element('form'), label = element('label', 'Category'), select = element('select');
+  aria(select, 'label', 'Category for ' + exercise.name);
+  select.append(...CATEGORIES.map(category => new Option(category.name, category.id)));
+  select.value = exercise.categoryId;
+  label.append(select);
+  const saveCategory = button('Save category', 'primary'), cancel = button('Cancel', 'soft');
+  saveCategory.type = 'submit';
+  saveCategory.disabled = true;
+  const error = element('p', '', 'error');
+  error.role = 'alert';
+  error.hidden = true;
+  const warn = message => { error.textContent = message; error.hidden = !message; };
+  const reset = () => { select.value = exercise.categoryId; saveCategory.disabled = true; warn(''); };
+  select.addEventListener('change', () => { saveCategory.disabled = select.value === exercise.categoryId; warn(''); });
+  panel.addEventListener('toggle', () => { if (!panel.open) reset(); });
+  cancel.addEventListener('click', () => { reset(); panel.open = false; restoreFocus(toggle); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!ready || busy || navigating || route.page !== 'catalog' || pendingCustomDelete) return;
+    const categoryId = select.value, revision = snapshot.revision;
+    let data;
+    try { data = moveCustomExercise(snapshot.data, exercise.id, categoryId); }
+    catch (problem) { warn(problem.message); return; }
+    if (data === snapshot.data || !await commit(data, revision)) return;
+    catalogCategory = categoryId;
+    byId('catalog-search').value = '';
+    renderCatalog();
+    renderSummary();
+    notice(exercise.name + ' moved to ' + CATEGORIES.find(category => category.id === categoryId).name + '.');
+    const newPanel = [...byId('catalog-list').querySelectorAll('.custom-management')]
+      .find(item => item.dataset.exerciseId === exercise.id);
+    restoreFocus(newPanel?.querySelector('summary'));
+  });
+  const actions = element('div', null, 'actions');
+  actions.append(saveCategory, cancel);
+  form.append(label, actions, error);
+  const remove = button('Delete custom exercise', 'danger', 'Delete ' + exercise.name);
+  remove.addEventListener('click', () => deleteCustomExercise(exercise.id, remove, warn));
+  panel.append(toggle, form, remove);
+  return panel;
+}
+function currentDraftIds() {
+  return [...draft.entries.map(entry => entry.exerciseId), ...(editSession ? [editSession.id] : [])];
+}
+async function deleteCustomExercise(id, opener, warn) {
+  if (!ready || busy || navigating || pendingCustomDelete || confirmDialog.open || route.page !== 'catalog') return;
+  const exercise = snapshot.data.customExercises.find(item => item.id === id);
+  if (!exercise) return;
+  const revision = snapshot.revision;
+  warn('');
+  // Check usage both before prompting and after confirmation. The database
+  // revision check also protects against newer data in another tab.
+  try { removeCustomExercise(snapshot.data, id, currentDraftIds()); }
+  catch (problem) { warn(problem.message); return; }
+  pendingCustomDelete = true;
+  try {
+    if (!await confirmAction('Delete custom exercise?',
+      'Permanently delete ' + exercise.name + '? It will also be removed from Favorites. This cannot be undone.',
+      'Delete exercise', false, opener)) return;
+    if (route.page !== 'catalog' || snapshot.revision !== revision) {
+      notice('Saved data or the screen changed. Nothing was deleted.', true);
+      return;
+    }
+    let data;
+    try { data = removeCustomExercise(snapshot.data, id, currentDraftIds()); }
+    catch (problem) { warn(problem.message); return; }
+    if (!await commit(data, revision)) return;
+    renderCatalog();
+    notice(exercise.name + ' deleted.');
+    restoreFocus(byId('categories').querySelector('[aria-pressed="true"]'));
+  } finally {
+    pendingCustomDelete = false;
+  }
 }
 async function pin(id) {
   const pinned = snapshot.data.pinnedIds;

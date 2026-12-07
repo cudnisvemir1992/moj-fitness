@@ -94,6 +94,12 @@ input[aria-invalid="true"] { border-color: var(--error); box-shadow: inset 0 0 0
 .catalog-row { display: flex; align-items: center; gap: 8px; min-block-size: 54px; border-bottom: 1px solid var(--edge); }
 .catalog-row span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .catalog-row button[aria-pressed="true"] { color: var(--favorite); }
+.catalog-row.custom-row { flex-wrap: wrap; gap: 0 8px; }
+.custom-management { flex: 0 0 100%; min-inline-size: 0; padding: 0 6px 4px; }
+.custom-management summary { color: var(--accent); font-size: .9rem; }
+.custom-management form { display: grid; gap: 6px; }
+.custom-management .actions { margin-block: 4px; }
+.custom-management > .danger { margin: 8px 0; }
 .custom { margin-top: auto; padding: 0 10px; background: var(--tint); border-radius: 11px; color: var(--accent); }
 .custom form { color: var(--text); }
 .session { border-bottom: 1px solid var(--edge); padding-bottom: 5px; }

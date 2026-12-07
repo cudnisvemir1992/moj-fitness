@@ -10,6 +10,9 @@ const groups = [
     ['seated-leg-curl', 'Seated Leg Curl'], ['hip-abductor', 'Hip Abductor'],
     ['hip-adductor', 'Hip Adductor'], ['calf-raise', 'Calf Raise'], ['goblet-squat', 'Goblet Squat']
   ]],
+  ['glutes', 'Glutes', [
+    ['cable-glute-kickback', 'Cable Glute Kickback'], ['frog-pumps', 'Frog Pumps']
+  ]],
   ['back', 'Back', [
     ['lat-pulldown', 'Lat Pulldown'], ['seated-cable-row', 'Seated Cable Row'],
     ['dumbbell-row', 'Dumbbell Row'], ['back-extension', 'Back Extension'], ['assisted-pull-up', 'Assisted Pull-up']
@@ -124,6 +127,26 @@ export function customExercise(data, {id, name, categoryId}) {
     throw new Error('That exercise already exists in this category.');
   }
   return exercise;
+}
+// Moving a custom exercise changes only its category; history and favorites
+// reference its stable ID. Keep existing category-specific name validation.
+export function moveCustomExercise(data, id, categoryId) {
+  const exercise = data.customExercises.find(item => item.id === id);
+  if (!exercise) throw new Error('Only custom exercises can change category.');
+  if (exercise.categoryId === categoryId) return data;
+  customExercise({...data, customExercises: data.customExercises.filter(item => item.id !== id)},
+    {...exercise, categoryId});
+  return {...data, customExercises: data.customExercises.map(item =>
+    item.id === id ? {...item, categoryId} : item)};
+}
+export function removeCustomExercise(data, id, draftIds = []) {
+  if (!data.customExercises.some(item => item.id === id)) throw new Error('Only custom exercises can be deleted.');
+  if (data.workouts.some(workout => workout.exercises.some(item => item.exerciseId === id))) {
+    throw new Error('This exercise is used in a saved workout. It cannot be deleted.');
+  }
+  if (draftIds.includes(id)) throw new Error('This exercise is used in the current workout draft. It cannot be deleted.');
+  return {...data, customExercises: data.customExercises.filter(item => item.id !== id),
+    pinnedIds: data.pinnedIds.filter(item => item !== id)};
 }
 export function validateData(data) {
   if (!record(data) || !Array.isArray(data.workouts) || !Array.isArray(data.customExercises) || !Array.isArray(data.pinnedIds)) {
