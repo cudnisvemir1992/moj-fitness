@@ -756,8 +756,15 @@ class BrowserTests(unittest.TestCase):
         self.assert_screen_focus("editor", "Edit exercise")
         self.page.locator("#cancel-exercise").click()
         self.assert_screen_focus("add", "Add exercise")
+        self.page.evaluate("""() => {
+            window.navigationFocusEvents = [];
+            document.querySelector('#page-title').addEventListener('focus', event => {
+                window.navigationFocusEvents.push(event.target.textContent);
+            });
+        }""")
         self.page.go_back()
         self.assert_screen_focus("workout", "Moj fitness")
+        self.assertEqual(self.page.evaluate("window.navigationFocusEvents"), ["Moj fitness"])
 
     def test_modal_focus_cancel_escape_accept_and_hidden_file_opener(self):
         self.open(320)

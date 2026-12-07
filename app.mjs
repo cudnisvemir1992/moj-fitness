@@ -86,6 +86,9 @@ function show(page) {
   const changed = page !== shownPage;
   for (const name of pages) byId(name).hidden = name !== page;
   if (changed) {
+    // The same heading element survives navigation; refocus it even when
+    // browser Back was invoked while it was already focused.
+    if (document.activeElement === pageTitle) pageTitle.blur();
     shownPage = page;
     pageTitle.textContent = titles[page];
     if (page === 'workout') pageTitle.setAttribute('aria-describedby', 'today-title');
