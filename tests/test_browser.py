@@ -644,7 +644,7 @@ class BrowserTests(unittest.TestCase):
         self.wait_for_cache_removal(old_cache)
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
         self.clock(2030,1,31,23,58)
-        self.page.goto(self.url)
+        self.page.goto(self.url + "?after-upgrade=1")
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         expect(self.page.locator("#add-confirm")).to_have_count(1)
         expect(self.page.locator("#add-all")).to_have_count(1)
@@ -666,8 +666,14 @@ class BrowserTests(unittest.TestCase):
     def wait_for_cache_removal(self, old_cache):
         # A same-origin document can observe cache activation without starting
         # the app or executing inside a worker that is about to be retired.
-        self.page.goto(self.url + "manifest.webmanifest")
-        self.page.wait_for_function("key => caches.has(key).then(present => !present)", arg=old_cache)
+        probe = self.url + "cache-activation-probe"
+        self.page.route(probe, lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+        self.page.goto(probe, wait_until="domcontentloaded")
+        self.page.wait_for_function("""async key => {
+            const registration = await navigator.serviceWorker.getRegistration();
+            return registration?.active?.state === 'activated' &&
+                !registration.waiting && !(await caches.has(key));
+        }""", arg=old_cache)
 
     def test_cache_update_waits_for_old_client_and_keeps_data(self):
         self.verify_cache_upgrade("0abb0a5cfc8af7c48c6dbed185a0f682e817067c", 5)
@@ -1667,7 +1673,7 @@ class BrowserTests(unittest.TestCase):
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.wait_for_cache_removal("moj-fitness-shell-v8-guide")
         self.context.set_offline(True)
-        self.page.goto(self.url)
+        self.page.goto(self.url + "?after-upgrade=1")
         self.assertEqual(self.snapshot(), saved)
         self.menu("catalog")
         self.catalog_category("Legs")
