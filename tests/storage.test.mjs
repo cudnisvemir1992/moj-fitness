@@ -48,11 +48,11 @@ const workout = {...emptyWorkout('2024-02-29'), exercises: [emptyExercise('leg-p
 const data = upsertWorkout(emptyData(), workout);
 test('read an empty log; successful write resolves only on commit', async () => {
   const db = memoryDb();
-  assert.deepEqual(await readSnapshot(db), {revision: 0, data: emptyData()});
+  assert.deepEqual(await readSnapshot(db), {revision: 0, schemaVersion: 1, data: emptyData()});
   assert.equal(db.commits(), 0);
   const promise = writeSnapshot(db, 0, data);
   assert.equal(db.commits(), 0);
-  assert.deepEqual(await promise, {revision: 1, data});
+  assert.deepEqual(await promise, {revision: 1, schemaVersion: 1, data});
   assert.equal(db.commits(), 1);
 });
 test('two clients using the same revision cannot overwrite one another', async () => {
@@ -68,7 +68,7 @@ test('aborted write/restore preserves the previous complete snapshot', async () 
   await writeSnapshot(db, 0, data);
   db.failNext();
   await assert.rejects(writeSnapshot(db, 1, emptyData()), /synthetic quota/);
-  assert.deepEqual(await readSnapshot(db), {revision: 1, data});
+  assert.deepEqual(await readSnapshot(db), {revision: 1, schemaVersion: 1, data});
   assert.equal(db.commits(), 1);
 });
 test('corrupt reads and unknown saved schema never write defaults', async () => {
@@ -79,4 +79,28 @@ test('corrupt reads and unknown saved schema never write defaults', async () => 
   await assert.rejects(writeSnapshot(db, 1, emptyData()), /unsupported format/);
   assert.deepEqual(db.inspect(), unreadable);
   await assert.rejects(openDb(null), /unavailable/);
+});
+
+test('reference promotion is atomic, monotonic and guarded by the stored revision', async () => {
+  const db = memoryDb();
+  const custom = {id:'custom-00000000-0000-4000-8000-000000000001', name:'Synthetic', categoryId:'legs'};
+  const old = {...data, customExercises:[custom], pinnedIds:[custom.id]};
+  const next = {...old, customExercises:[{...custom, reference:{kind:'offline', guideId:'leg-press'}}]};
+  await writeSnapshot(db, 0, old);
+  assert.equal(db.inspect().schemaVersion, 1);
+  db.failNext();
+  await assert.rejects(writeSnapshot(db, 1, next));
+  assert.equal(db.inspect().schemaVersion, 1);
+  await writeSnapshot(db, 1, next);
+  await assert.rejects(writeSnapshot(db, 1, old), ConflictError);
+  assert.deepEqual(db.inspect(), {revision:2, schemaVersion:2, data:next});
+  await writeSnapshot(db, 2, old);
+  assert.deepEqual(db.inspect(), {revision:3, schemaVersion:2, data:old});
+});
+
+test('restoring an empty-reference v2 backup promotes a new database without changing the user data', async () => {
+  const db = memoryDb();
+  const saved = await writeSnapshot(db, 0, data, 2);
+  assert.deepEqual(saved, {revision:1, schemaVersion:2, data});
+  assert.deepEqual(await readSnapshot(db), saved);
 });

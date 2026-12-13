@@ -1,4 +1,4 @@
-import {APP, SCHEMA_VERSION, emptyData, validateData} from './model.mjs';
+import {APP, outputVersion, supportedSchema, emptyData, validateData} from './model.mjs';
 
 const STORE = 'state';
 const KEY = 'snapshot';
@@ -25,11 +25,11 @@ export function openDb(factory = globalThis.indexedDB) {
   });
 }
 function validSnapshot(value) {
-  if (value === undefined) return {revision: 0, data: emptyData()};
-  if (!value || value.schemaVersion !== SCHEMA_VERSION || !Number.isSafeInteger(value.revision) || value.revision < 1) {
+  if (value === undefined) return {revision: 0, schemaVersion: 1, data: emptyData()};
+  if (!value || !supportedSchema(value.schemaVersion) || !Number.isSafeInteger(value.revision) || value.revision < 1) {
     throw new Error('Saved data has an unsupported format.');
   }
-  return {revision: value.revision, data: validateData(value.data)};
+  return {revision: value.revision, schemaVersion: value.schemaVersion, data: validateData(value.data, value.schemaVersion)};
 }
 export function readSnapshot(db) {
   return new Promise((resolve, reject) => {
@@ -42,9 +42,10 @@ export function readSnapshot(db) {
     };
   });
 }
-export function writeSnapshot(db, expectedRevision, intendedData) {
+export function writeSnapshot(db, expectedRevision, intendedData, minimumVersion = 1) {
   return new Promise((resolve, reject) => {
     const data = validateData(intendedData);
+    const version = outputVersion(data, minimumVersion);
     // Compare and put inside the same read/write lock; check again after any confirmation.
     const tx = db.transaction(STORE, 'readwrite', {durability: 'strict'});
     const store = tx.objectStore(STORE);
@@ -57,8 +58,8 @@ export function writeSnapshot(db, expectedRevision, intendedData) {
         const current = validSnapshot(read.result);
         if (current.revision !== expectedRevision) throw new ConflictError();
         if (current.revision >= Number.MAX_SAFE_INTEGER) throw new Error('The local revision limit was reached.');
-        next = {revision: current.revision + 1, data};
-        store.put({...next, schemaVersion: SCHEMA_VERSION}, KEY);
+        next = {revision: current.revision + 1, schemaVersion: Math.max(version, current.schemaVersion), data};
+        store.put(next, KEY);
       } catch (error) {
         problem = error;
         tx.abort();

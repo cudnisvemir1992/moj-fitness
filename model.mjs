@@ -1,5 +1,6 @@
 export const APP = 'moj-fitness';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+export const supportedSchema = version => version === 1 || version === SCHEMA_VERSION;
 export const NAME_LIMIT = 80;
 export const NOTES_LIMIT = 4000;
 
@@ -116,7 +117,24 @@ const positive = value => value === null || (Number.isSafeInteger(value) && valu
 const categoryIds = new Set(CATEGORIES.map(category => category.id));
 const nameKey = ({categoryId, name}) => categoryId + ':' + normalizedName(name).toLowerCase();
 
-export function customExercise(data, {id, name, categoryId}) {
+export function validateReference(value) {
+  if (record(value) && Object.keys(value).length === 2) {
+    if (value.kind === 'offline' && typeof value.guideId === 'string' &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.guideId)) {
+      return {kind:'offline', guideId:value.guideId};
+    }
+    if (value.kind === 'external' && typeof value.url === 'string' && /^https:\/\//i.test(value.url) &&
+        !/[\s\\\x00-\x1f\x7f]/u.test(value.url)) {
+      let url;
+      try { url = new URL(value.url); } catch { /* Report the same validation message below. */ }
+      if (url && url.hostname && !url.username && !url.password) return {kind:'external', url:value.url};
+    }
+  }
+  throw new Error('Invalid exercise reference. Choose an offline guide or an HTTPS link without credentials.');
+}
+
+export function customExercise(data, item) {
+  const {id, name, categoryId} = item;
   if (typeof id !== 'string' || !/^custom-[0-9a-f-]{36}$/.test(id) ||
       !categoryIds.has(categoryId) || typeof name !== 'string' || /[\x00-\x1f\x7f]/.test(name)) {
     throw new Error('Enter a valid exercise name and category.');
@@ -126,6 +144,7 @@ export function customExercise(data, {id, name, categoryId}) {
   if (allExercises(data).some(other => other.id === id || nameKey(other) === nameKey(exercise))) {
     throw new Error('That exercise already exists in this category.');
   }
+  if (Object.hasOwn(item, 'reference')) exercise.reference = validateReference(item.reference);
   return exercise;
 }
 // Moving a custom exercise changes only its category; history and favorites
@@ -148,13 +167,14 @@ export function removeCustomExercise(data, id, draftIds = []) {
   return {...data, customExercises: data.customExercises.filter(item => item.id !== id),
     pinnedIds: data.pinnedIds.filter(item => item !== id)};
 }
-export function validateData(data) {
+export function validateData(data, version = SCHEMA_VERSION) {
   if (!record(data) || !Array.isArray(data.workouts) || !Array.isArray(data.customExercises) || !Array.isArray(data.pinnedIds)) {
     throw new Error('The workout data is incomplete.');
   }
   const clean = emptyData();
   for (const item of data.customExercises) {
     if (!record(item)) throw new Error('Invalid custom exercise.');
+    if (version === 1 && Object.hasOwn(item, 'reference')) throw new Error('Exercise references require data format v2.');
     clean.customExercises.push(customExercise(clean, item));
   }
   const ids = new Set(allExercises(clean).map(exercise => exercise.id));
@@ -188,19 +208,28 @@ export function validateData(data) {
 export function upsertWorkout(data, workout) {
   return {...data, workouts: [...data.workouts.filter(item => item.date !== workout.date), workout]};
 }
-export function encodeBackup(data, now = new Date()) {
-  return JSON.stringify({app: APP, schemaVersion: SCHEMA_VERSION, exportedAt: now.toISOString(), data: validateData(data)}, null, 2);
+export function outputVersion(data, minimum = 1) {
+  if (!supportedSchema(minimum)) throw new Error('Unsupported data format.');
+  return minimum === 2 || data.customExercises.some(ex => ex.reference) ? 2 : 1;
 }
-export function decodeBackup(text) {
+export function encodeBackup(data, now = new Date(), minimum = 1) {
+  const clean = validateData(data);
+  return JSON.stringify({app: APP, schemaVersion: outputVersion(clean, minimum), exportedAt: now.toISOString(), data: clean}, null, 2);
+}
+export function decodeBackupRecord(text) {
   let backup;
   try { backup = JSON.parse(text.replace(/^\uFEFF/, '')); }
   catch { throw new Error('This file is not valid JSON.'); }
-  if (!record(backup) || backup.app !== APP || backup.schemaVersion !== SCHEMA_VERSION) {
+  if (!record(backup) || backup.app !== APP || !supportedSchema(backup.schemaVersion)) {
     throw new Error('This is not a supported Moj fitness backup.');
   }
   const date = new Date(backup.exportedAt);
   if (typeof backup.exportedAt !== 'string' || !Number.isFinite(date.getTime()) || date.toISOString() !== backup.exportedAt) {
     throw new Error('The backup has an invalid export timestamp.');
   }
-  return validateData(backup.data);
+  return {schemaVersion:backup.schemaVersion, data:validateData(backup.data, backup.schemaVersion)};
+}
+
+export function decodeBackup(text) {
+  return decodeBackupRecord(text).data;
 }

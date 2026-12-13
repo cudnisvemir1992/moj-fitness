@@ -1,8 +1,9 @@
 import {
-  CATEGORIES, DURATION, FIELDS, allExercises, customExercise, decodeBackup, displayDate,
+  CATEGORIES, DURATION, FIELDS, allExercises, customExercise, decodeBackupRecord, validateReference, displayDate,
   emptyExercise, emptyWorkout, encodeBackup, fieldText, lastLogged, localDate,
   readField, summary, upsertWorkout, validDate, moveCustomExercise, removeCustomExercise
 } from './model.mjs';
+import {exerciseReference, offlineGuides, hipThrustUrl} from './guides.mjs';
 import {ConflictError, openDb, readSnapshot, writeSnapshot} from './storage.mjs';
 
 const byId = id => document.getElementById(id);
@@ -138,6 +139,27 @@ function clearEditor() {
 }
 window.addEventListener('popstate', event => {
   const target = event.state;
+  if (guideDialog.open) {
+    guideDialog.close();
+    if (target?.session === navSession && target.page === 'catalog' && !target.guide) {
+      route = target;
+      navigating = false;
+      allowInteraction();
+      restoreFocus(guideOpener);
+      return;
+    }
+  }
+  if (target?.session === navSession && target.page === 'catalog' && target.guide) {
+    const exercise = allExercises(snapshot.data).find(item => item.id === target.guide);
+    if (exercise && exerciseReference(exercise)) {
+      route = target;
+      navigating = false;
+      allowInteraction();
+      if (shownPage !== 'catalog') show('catalog');
+      displayGuide(exercise, byId('catalog-list').querySelector('[data-guide-for="' + exercise.id + '"]'));
+      return;
+    }
+  }
   // Only this document's own navigation entries can refer to an editor.
   // An older entry after a reload must never restore an obsolete draft.
   if (target?.session !== navSession) {
@@ -196,12 +218,12 @@ function mutationError(error) {
   notice(error instanceof ConflictError ? error.message : 'Could not save on this device. Your existing saved data is unchanged.',
     true, error instanceof ConflictError);
 }
-async function commit(data, revision = snapshot.revision) {
+async function commit(data, revision = snapshot.revision, minimumVersion = 1) {
   if (busy || !ready || navigating) return false;
   busy = true;
   allowInteraction();
   try {
-    snapshot = await writeSnapshot(db, revision, data);
+    snapshot = await writeSnapshot(db, revision, data, minimumVersion);
     notice();
     return true;
   } catch (error) {
@@ -427,6 +449,64 @@ function beginAdd() {
   byId('search').value = '';
   go('add');
 }
+const guideDialog = byId('guide');
+let guideOpener;
+function guideLink(text, href) {
+  const link = element('a', text);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+function displayGuide(exercise, opener) {
+  const reference = exerciseReference(exercise);
+  const content = byId('guide-content');
+  content.replaceChildren();
+  byId('guide-title').textContent = exercise.name;
+  if (reference.kind === 'external') {
+    const host = new URL(reference.url).host;
+    content.append(navigator.onLine ? guideLink('Open guide on ' + host, reference.url)
+      : element('p', 'Offline. Connect to open the guide on ' + host + '.'));
+  } else {
+    const guide = offlineGuides.find(item => item.id === reference.guideId);
+    if (guide) {
+      const poses = element('div', null, 'guide-poses');
+      for (const [phase, label] of [['start', 'Start'], ['peak', 'Finish']]) {
+        const figure = element('figure'), img = element('img');
+        img.width = img.height = 512;
+        img.alt = guide[phase];
+        img.src = './guides/repdb/' + guide.id + '-' + phase + '.webp';
+        figure.append(img, element('figcaption', label + ' · ' + guide[phase]));
+        poses.append(figure);
+      }
+      const credit = element('p');
+      credit.append(guideLink('Exercise data by RepDB (repdb.co)', 'https://repdb.co'));
+      content.append(poses, credit);
+    } else {
+      content.append(element('p', 'This offline guide is unavailable in this version.'));
+    }
+  }
+  guideOpener = opener;
+  if (!guideDialog.open) guideDialog.showModal();
+}
+function openGuide(exercise, opener) {
+  route = {...route, guide:exercise.id, depth:route.depth + 1};
+  history.pushState(route, '');
+  displayGuide(exercise, opener);
+}
+function closeGuide() {
+  if (!navigating && route.guide) backTo(route.depth - 1);
+}
+byId('guide-close').addEventListener('click', closeGuide);
+guideDialog.addEventListener('cancel', event => { event.preventDefault(); closeGuide(); });
+function refreshExternalGuide() {
+  if (!guideDialog.open) return;
+  const exercise = allExercises(snapshot.data).find(item => item.id === route.guide);
+  if (exercise && exerciseReference(exercise)?.kind === 'external') displayGuide(exercise, guideOpener);
+}
+window.addEventListener('online', refreshExternalGuide);
+window.addEventListener('offline', refreshExternalGuide);
+
 function renderCatalog() {
   const query = byId('catalog-search').value.trim().toLowerCase();
   renderCategoryControls('categories', catalogCategory, id => {
@@ -443,6 +523,12 @@ function renderCatalog() {
     star.dataset.exerciseId = exercise.id;
     star.addEventListener('click', () => pin(exercise.id));
     row.append(element('span', exercise.name), star);
+    if (exerciseReference(exercise)) {
+      const guide = button('Guide', 'link', 'Guide for ' + exercise.name);
+      guide.dataset.guideFor = exercise.id;
+      guide.addEventListener('click', () => openGuide(exercise, guide));
+      row.insertBefore(guide, star);
+    }
     if (snapshot.data.customExercises.some(item => item.id === exercise.id)) {
       row.classList.add('custom-row');
       row.append(customManagement(exercise));
@@ -494,9 +580,71 @@ function customManagement(exercise) {
   form.append(label, actions, error);
   const remove = button('Delete custom exercise', 'danger', 'Delete ' + exercise.name);
   remove.addEventListener('click', () => deleteCustomExercise(exercise.id, remove, warn));
-  panel.append(toggle, form, remove);
+  panel.append(toggle, form, referenceForm(exercise, panel, warn), remove);
   return panel;
 }
+function referenceForm(exercise, panel, warn) {
+  const form = element('form', null, 'reference-form');
+  const label = element('label', 'Reference'), choice = element('select');
+  aria(choice, 'label', 'Reference');
+  const urlLabel = element('label', 'HTTPS link'), url = element('input');
+  url.type = 'url';
+  url.autocomplete = 'off';
+  urlLabel.append(url);
+  label.append(choice);
+  choice.add(new Option('None', ''));
+  choice.add(new Option('External HTTPS link', 'external'));
+  choice.add(new Option('Hip Thrust without weight (external)', 'hip-link'));
+  for (const guide of offlineGuides) choice.add(new Option(guide.name + ' (offline)', 'offline:' + guide.id));
+  const original = exercise.reference;
+  if (original?.kind === 'offline' && !offlineGuides.some(guide => guide.id === original.guideId)) {
+    choice.add(new Option('Unavailable guide (' + original.guideId + ')', 'unavailable'));
+  }
+  const saveRef = button('Save reference', 'primary');
+  saveRef.type = 'submit';
+  function selectedReference() {
+    if (!choice.value) return undefined;
+    if (choice.value === 'unavailable') return original;
+    if (choice.value === 'external') return {kind:'external', url:url.value.trim()};
+    if (choice.value === 'hip-link') return {kind:'external', url:hipThrustUrl};
+    return {kind:'offline', guideId:choice.value.slice('offline:'.length)};
+  }
+  function update() {
+    urlLabel.hidden = choice.value !== 'external';
+    url.disabled = urlLabel.hidden;
+    saveRef.disabled = JSON.stringify(original) === JSON.stringify(selectedReference());
+    warn('');
+  }
+  function reset() {
+    choice.value = original?.kind === 'external'
+      ? (original.url === hipThrustUrl ? 'hip-link' : 'external') : (original ? 'offline:' + original.guideId : '');
+    if (original?.kind === 'offline' && !choice.value) choice.value = 'unavailable';
+    url.value = original?.url || '';
+    update();
+  }
+  choice.addEventListener('change', update);
+  url.addEventListener('input', update);
+  panel.addEventListener('toggle', () => { if (!panel.open) reset(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!ready || busy || navigating || pendingCustomDelete || route.page !== 'catalog') return;
+    const updated = {...exercise};
+    const selected = selectedReference();
+    if (selected) {
+      try { updated.reference = validateReference(selected); }
+      catch (error) { warn(error.message); return; }
+    } else delete updated.reference;
+    const customExercises = snapshot.data.customExercises.map(item => item.id === exercise.id ? updated : item);
+    if (!await commit({...snapshot.data, customExercises})) return;
+    renderCatalog();
+    restoreFocus(byId('catalog-list').querySelector('details[data-exercise-id="' + exercise.id + '"] summary'));
+    notice('Reference saved.');
+  });
+  form.append(label, urlLabel, saveRef);
+  reset();
+  return form;
+}
+
 function currentDraftIds() {
   return [...draft.entries.map(entry => entry.exerciseId), ...(editSession ? [editSession.id] : [])];
 }
@@ -639,8 +787,8 @@ async function exportBackup(errorTarget = 'backup-error') {
   trigger.disabled = true;
   inlineMessage(errorTarget);
   try {
-    const {data} = await readSnapshot(db);
-    const url = URL.createObjectURL(new Blob([encodeBackup(data)], {type: 'application/json'}));
+    const {data, schemaVersion} = await readSnapshot(db);
+    const url = URL.createObjectURL(new Blob([encodeBackup(data, new Date(), schemaVersion)], {type: 'application/json'}));
     const anchor = element('a');
     anchor.href = url;
     anchor.download = 'moj-fitness-backup-' + localDate() + '.json';
@@ -760,16 +908,17 @@ restoreFile.addEventListener('change', async () => {
   if (!file) return;
   inlineMessage('backup-error');
   const revision = snapshot.revision;
-  let data;
-  try { data = decodeBackup(await file.text()); }
+  let backup;
+  try { backup = decodeBackupRecord(await file.text()); }
   catch (error) { inlineMessage('backup-error', error.message); return; }
+  const {data, schemaVersion} = backup;
   const currentCount = snapshot.data.workouts.length;
   const ask = 'Replace the entire saved log (' + currentCount + ' workouts) with this backup?\n' +
     data.workouts.length + ' workouts, ' + data.customExercises.length + ' custom exercises, ' +
     data.pinnedIds.length + ' pins. This does not merge the logs.' +
     (dirty ? '\nUnsaved workout edits will also be discarded.' : '');
   if (!await confirmAction('Restore JSON backup?', ask, 'Replace with backup', true, byId('choose-backup'))) return;
-  if (!await commit(data, revision)) return;
+  if (!await commit(data, revision, schemaVersion)) return;
   newDraft(draft.date);
   notice('Backup restored.');
   go('history', true);
