@@ -124,3 +124,12 @@ dialog::backdrop { background: #10203488; }
 dialog p { white-space: pre-line; margin-top: 6px; overflow-wrap: anywhere; }
 dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 @media(min-width: 480px) { body { padding-block: 12px; } .app { border: 1px solid var(--edge); border-radius: 18px; overflow: hidden; min-block-size: calc(100dvh - 24px); } }
+
+#guide { margin: auto auto 0; inline-size: min(440px, 100%); max-inline-size: 100%; max-block-size: 90dvh; border-radius: 15px 15px 0 0; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
+#guide a { color: var(--accent); overflow-wrap: anywhere; }
+#guide-content { margin: 10px 0; }
+.guide-poses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.guide-poses figure { margin: 0; }
+.guide-poses img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.guide-poses figcaption { margin-top: 4px; font-size: .9rem; }
+.reference-form input { width: 100%; }

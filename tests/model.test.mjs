@@ -148,3 +148,26 @@ test('restore rejects invalid JSON, schema, dates, IDs and numbers before use', 
   }
   assert.deepEqual(validateData(backup.data), base());
 });
+
+test('references round trip without changing history, favorites or custom IDs', () => {
+  const data = base();
+  const exercise = {id:"custom-00000000-0000-4000-8000-000000000001", name:"Synthetic", categoryId:"legs"};
+  data.customExercises.push(exercise);
+  data.pinnedIds.push(exercise.id);
+  data.workouts[0].exercises[0].exerciseId = exercise.id;
+  for (const reference of [
+    {kind:'offline', guideId:'future-guide'}, {kind:'external', url:'https://example.test/guide'}
+  ]) {
+    exercise.reference = reference;
+    const json = encodeBackup(data);
+    assert.equal(JSON.parse(json).schemaVersion, 2);
+    assert.deepEqual(decodeBackup(json), data);
+    assert.throws(() => decodeBackup(JSON.stringify({...JSON.parse(json), schemaVersion:1})), /reference/i);
+  }
+  for (const reference of [null, {}, {kind:'offline', guideId:'../asset'},
+    {kind:'external', url:'http://example.test/'}, {kind:'external', url:'https://user:pass@example.test'},
+    {kind:'external', url:'javascript:alert(1)'}, {kind:'offline', guideId:'leg-press', url:'https://example.test'}]) {
+    exercise.reference = reference;
+    assert.throws(() => validateData(data), /reference/i);
+  }
+});

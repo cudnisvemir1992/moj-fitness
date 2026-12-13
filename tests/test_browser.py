@@ -18,11 +18,15 @@ TZ = ZoneInfo("Europe/Prague")
 
 class Handler(SimpleHTTPRequestHandler):
     legacy_files = None
+    failed_path = None
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def do_GET(self):
         path = self.path.split("?")[0].lstrip("/") or "index.html"
+        if path == self.failed_path:
+            self.send_error(503)
+            return
         if self.legacy_files and path in self.legacy_files:
             body = self.legacy_files[path]
             self.send_response(200)
@@ -89,7 +93,7 @@ class BrowserTests(unittest.TestCase):
         return self.page.evaluate("""async () => {
             const {openDb, readSnapshot} = await import('./storage.mjs');
             const db = await openDb();
-            try { return await readSnapshot(db); } finally { db.close(); }
+            try { return {schemaVersion:1, ...await readSnapshot(db)}; } finally { db.close(); }
         }""")
 
     def selected_date(self, value):
@@ -163,7 +167,7 @@ class BrowserTests(unittest.TestCase):
         rows = self.page.locator("#catalog-list .catalog-row").evaluate_all("""rows =>
             rows.map(row => ({
                 name: row.querySelector('span').textContent,
-                id: row.querySelector('button').dataset.exerciseId
+                id: row.querySelector('button[aria-pressed]').dataset.exerciseId
             })).filter(row => row.id.startsWith('hip-') || row.name.startsWith('Hip '))""")
         self.assertEqual(rows, [
             {"name": "Hip Abductor", "id": "hip-abductor"},
@@ -286,7 +290,7 @@ class BrowserTests(unittest.TestCase):
             self.selected_date(f"2030-02-{date:02}")
             expect(self.page.locator("#selected li")).to_have_count(0)
             expect(self.page.locator("#save")).to_be_disabled()
-        self.assertEqual(self.snapshot(), {"revision": 0, "data": {
+        self.assertEqual(self.snapshot(), {"revision": 0, "schemaVersion": 1, "data": {
             "workouts": [], "customExercises": [], "pinnedIds": []}})
 
     def test_manual_historical_date_stays_selected(self):
@@ -372,7 +376,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v8", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-guide", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -618,7 +622,7 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v8",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-guide",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
         elif old_version == 6:
@@ -633,16 +637,11 @@ class BrowserTests(unittest.TestCase):
             else:
                 expect(self.page.locator("#page-title")).not_to_have_attribute("tabindex", "-1")
         self.assertEqual(self.snapshot(),saved)
-        new_worker=self.context.service_workers[-1]
+        # Observe CacheStorage from a separate tab. The retiring worker may stop
+        # during activation, so its execution context cannot reliably poll itself.
         self.page.close()
-        new_worker.evaluate("""async oldCache => {
-            for(let i=0;i<100;i++){
-                if(!(await caches.keys()).includes(oldCache)) return true;
-                await new Promise(r=>setTimeout(r,100));
-            }
-            throw new Error('v8 activation did not finish');
-        }""", old_cache)
         self.page=self.context.new_page()
+        self.wait_for_cache_removal(old_cache)
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
         self.clock(2030,1,31,23,58)
         self.page.goto(self.url)
@@ -663,6 +662,12 @@ class BrowserTests(unittest.TestCase):
             expect(self.page.get_by_role("button",name="Select Leg Press (already added)",exact=True)).to_be_disabled()
             expect(self.page.get_by_role("button",name="Select Synthetic upgrade custom",exact=True)).to_be_visible()
             self.assertEqual(self.snapshot(),saved)
+
+    def wait_for_cache_removal(self, old_cache):
+        # A same-origin document can observe cache activation without starting
+        # the app or executing inside a worker that is about to be retired.
+        self.page.goto(self.url + "manifest.webmanifest")
+        self.page.wait_for_function("key => caches.has(key).then(present => !present)", arg=old_cache)
 
     def test_cache_update_waits_for_old_client_and_keeps_data(self):
         self.verify_cache_upgrade("0abb0a5cfc8af7c48c6dbed185a0f682e817067c", 5)
@@ -727,15 +732,15 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#catalog-list .catalog-row > span")).to_have_text(["Cable Glute Kickback","Frog Pumps"])
         self.catalog_category("Legs")
         panel=self.open_custom_management("Hip Thrust")
-        panel.locator("select").select_option("glutes")
+        panel.get_by_role("combobox", name="Category for ", exact=False).select_option("glutes")
         panel.get_by_role("button",name="Cancel",exact=True).click()
         self.assertEqual(self.snapshot(),before)
         panel=self.open_custom_management("Hip Thrust")
-        expect(panel.locator("select")).to_have_value("legs")
-        panel.locator("select").select_option("glutes")
+        expect(panel.get_by_role("combobox", name="Category for ", exact=False)).to_have_value("legs")
+        panel.get_by_role("combobox", name="Category for ", exact=False).select_option("glutes")
         panel.get_by_role("button",name="Save category",exact=True).click()
         expect(self.page.locator("#message")).to_have_text("Hip Thrust moved to Glutes.")
-        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**legacy,
+        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"schemaVersion":1,"data":{**legacy,
             "customExercises":[{**legacy["customExercises"][0],"categoryId":"glutes"},*legacy["customExercises"][1:]]}})
         expect(self.page.get_by_role("button",name="Unpin Hip Thrust",exact=True)).to_be_visible()
         expect(self.page.locator('.custom-management summary[aria-label="Manage Hip Thrust"]')).to_be_focused()
@@ -772,7 +777,7 @@ class BrowserTests(unittest.TestCase):
         self.menu("catalog")
         for name in ("Hip Thrust","Cable Glute Kickback"):
             panel=self.open_custom_management(name)
-            panel.locator("select").select_option("glutes")
+            panel.get_by_role("combobox", name="Category for ", exact=False).select_option("glutes")
             panel.get_by_role("button",name="Save category",exact=True).click()
             expect(panel.locator(".error")).to_contain_text("already exists")
             self.assertEqual(self.snapshot(),before)
@@ -828,7 +833,7 @@ class BrowserTests(unittest.TestCase):
         self.page.locator("#confirm-yes").click()
         expect(self.page.locator("#message")).to_have_text("Synthetic unused deleted.")
         expect(self.page.locator('.custom-management summary[aria-label="Manage Synthetic unused"]')).to_have_count(0)
-        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"data":{**data,
+        self.assertEqual(self.snapshot(),{"revision":before["revision"]+1,"schemaVersion":1,"data":{**data,
             "customExercises":data["customExercises"][:-1],"pinnedIds":[data["pinnedIds"][0],"leg-press"]}})
         self.page.locator("#nav-back").click()
         self.page.locator("#add-exercise").click()
@@ -847,7 +852,7 @@ class BrowserTests(unittest.TestCase):
         expect(panel.locator(".error")).to_contain_text("current workout draft")
         self.assertEqual(self.snapshot(),before)
         # Moving is permitted and must not discard the draft.
-        panel.locator("select").select_option("glutes")
+        panel.get_by_role("combobox", name="Category for ", exact=False).select_option("glutes")
         panel.get_by_role("button",name="Save category",exact=True).click()
         expect(self.page.locator("#message")).to_have_text("Glute Bridge moved to Glutes.")
         self.page.locator("#nav-back").click()
@@ -875,7 +880,7 @@ class BrowserTests(unittest.TestCase):
         }""")
         try:
             panel=self.open_custom_management("Glute Bridge")
-            panel.locator("select").select_option("glutes")
+            panel.get_by_role("combobox", name="Category for ", exact=False).select_option("glutes")
             panel.get_by_role("button",name="Save category",exact=True).click()
             expect(self.page.locator("#message")).to_contain_text("existing saved data is unchanged")
             self.assertEqual(self.snapshot(),before)
@@ -1391,6 +1396,242 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(after["revision"],before["revision"]+1)
         self.assertEqual(after["data"],{**before["data"],"pinnedIds":[*before["data"]["pinnedIds"],"leg-extension"]})
         expect(self.page.locator("#delete-workout")).to_be_visible()
+
+
+    def test_guide_dialog_mobile_close_focus_and_draft(self):
+        for width, action in [(320, "Back"), (360, "Escape"), (390, "Close")]:
+            with self.subTest(width=width):
+                self.open(width)
+                self.add_leg_press().locator("input").first.fill("3")
+                self.confirm_exercise()
+                self.menu("catalog")
+                self.catalog_category("Shoulders")
+                opener = self.page.get_by_role("button", name="Guide for Dumbbell Shoulder Press")
+                opener.scroll_into_view_if_needed()
+                scroll = self.page.evaluate("window.scrollY")
+                before = self.snapshot()
+                opener.click()
+                dialog = self.page.locator("#guide")
+                expect(dialog).to_be_visible()
+                expect(dialog.locator("h2")).to_have_text("Dumbbell Shoulder Press")
+                expect(dialog.locator("figure")).to_have_count(2)
+                self.page.wait_for_function("[...document.querySelectorAll('#guide img')].every(i => i.naturalWidth === 512 && i.naturalHeight === 512)")
+                self.assertIn("backrest", dialog.locator("figcaption").first.inner_text())
+                self.screenshot("guide-seated", width)
+                if action == "Back":
+                    self.page.go_back()
+                elif action == "Escape":
+                    self.page.keyboard.press("Escape")
+                else:
+                    dialog.get_by_role("button", name="Close").click()
+                expect(dialog).to_be_hidden()
+                expect(opener).to_be_focused()
+                self.assertEqual(self.page.evaluate("window.scrollY"), scroll)
+                self.assertEqual(self.snapshot(), before)
+                self.page.locator("#nav-back").click()
+                expect(self.page.locator("#selected")).to_contain_text("3 sets")
+                self.context.close()
+
+    def test_all_offline_pairs_and_external_hip_thrust_after_cold_start(self):
+        self.open()
+        data = self.custom_fixture()
+        data["customExercises"][0]["reference"] = {"kind":"external", "url":"https://www.muscleandstrength.com/exercises/bodyweight-hip-thrust"}
+        data["customExercises"][2]["reference"] = {"kind":"offline", "guideId":"plate-loaded-glute-drive"}
+        self.seed(data)
+        self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        self.page.close()
+        self.context.set_offline(True)
+        self.page = self.context.new_page()
+        self.page.goto(self.url)
+        self.menu("catalog")
+        for name in ["Dumbbell Shoulder Press", "Reverse Pec Deck", "Cable Triceps Pushdown", "Glute Bridge Machine",
+                     "Hammer Curl", "Leg Press", "Pec Deck"]:
+            self.page.locator("#catalog-search").fill(name)
+            self.page.get_by_role("button", name="Guide for " + name, exact=True).click()
+            self.page.wait_for_function("""() => {
+                const imgs = [...document.querySelectorAll('#guide img')];
+                return imgs.length === 2 && imgs.every(img => img.naturalWidth === 512 && img.naturalHeight === 512);
+            }""")
+            credit = self.page.locator("#guide").get_by_role("link", name="Exercise data by RepDB (repdb.co)")
+            expect(credit).to_be_visible()
+            expect(credit).to_have_attribute("href", "https://repdb.co")
+            self.page.locator("#guide-close").click()
+            expect(self.page.locator("#guide")).to_be_hidden()
+        self.page.locator("#catalog-search").fill("Hip Thrust")
+        self.page.get_by_role("button", name="Guide for Hip Thrust").click()
+        expect(self.page.locator("#guide-content")).to_contain_text("Offline.")
+        expect(self.page.locator("#guide-content img, #guide-content a")).to_have_count(0)
+        requests = []
+        self.context.route("https://www.muscleandstrength.com/**",
+                           lambda route: (requests.append(route.request.url), route.fulfill(body="Synthetic external page")))
+        self.context.set_offline(False)
+        link = self.page.locator("#guide-content a")
+        expect(link).to_have_text("Open guide on www.muscleandstrength.com")
+        self.assertEqual(requests, [])
+        with self.context.expect_page() as popup:
+            link.click()
+        popup.value.wait_for_load_state()
+        self.assertEqual(requests, [data["customExercises"][0]["reference"]["url"]])
+        self.assertEqual(self.snapshot()["data"], data)
+
+    def test_custom_reference_v2_restore_validation_and_original_v8_refusal(self):
+        self.open()
+        data = self.custom_fixture()
+        self.seed(data)
+        self.assertEqual(self.snapshot()["schemaVersion"], 1)
+        self.menu("catalog")
+        for name, value in [("Hip Thrust","hip-link"), ("Glute Bridge Machine","offline:plate-loaded-glute-drive")]:
+            panel = self.open_custom_management(name)
+            panel.get_by_label("Reference", exact=True).select_option(value)
+            panel.get_by_role("button", name="Save reference").click()
+            expect(self.page.get_by_role("button", name="Guide for " + name, exact=True)).to_be_visible()
+        saved = self.snapshot()
+        self.assertEqual(saved["schemaVersion"], 2)
+        self.assertEqual(saved["data"]["workouts"], data["workouts"])
+        self.assertEqual(saved["data"]["pinnedIds"], data["pinnedIds"])
+        self.assertEqual([{k:v for k,v in ex.items() if k != "reference"} for ex in saved["data"]["customExercises"]],
+                         data["customExercises"])
+        self.page.locator("#nav-back").click()
+        self.menu("backup")
+        with self.page.expect_download() as download:
+            self.page.locator("#export").click()
+        backup = json.loads(download.value.path().read_bytes())
+        self.assertEqual(backup["schemaVersion"], 2)
+        self.assertEqual(backup["data"], saved["data"])
+        def restore(payload):
+            self.page.locator("#restore-file").set_input_files({
+                "name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(payload).encode()})
+        bad = json.loads(json.dumps(backup))
+        bad["data"]["customExercises"][0]["reference"]["url"] = "https://user:pass@example.test/"
+        restore(bad)
+        expect(self.page.locator("#backup-error")).to_contain_text("Invalid exercise reference")
+        self.assertEqual(self.snapshot(), saved)
+        restore(backup)
+        self.page.locator("#confirm button[value=cancel]").click()
+        self.assertEqual(self.snapshot(), saved)
+        restore(backup)
+        self.page.locator("#confirm-yes").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        restored = self.snapshot()
+        self.assertEqual(restored["data"], saved["data"])
+        # Import BOTH original v8 modules from the same origin. Exercise the
+        # exact old JSON decoder and IDB read/write paths against this database.
+        baseline = "96afa60e7f3009d4f9573c971b3900eda3f77d18"
+        Handler.legacy_files = {"original/" + name:subprocess.check_output(
+            ["git","show",baseline+":"+name], cwd=ROOT) for name in ["model.mjs","storage.mjs"]}
+        self.addCleanup(setattr, Handler, "legacy_files", None)
+        results = self.page.evaluate("""async ({backup, rev}) => {
+            const m = await import('./original/model.mjs');
+            const s = await import('./original/storage.mjs');
+            const db = await s.openDb();
+            try {
+                const attempts = await Promise.allSettled([
+                    Promise.resolve().then(() => m.decodeBackup(JSON.stringify(backup))),
+                    s.readSnapshot(db), s.writeSnapshot(db, rev, m.emptyData())]);
+                return [db.version, ...attempts.map(item => item.reason?.message)];
+            } finally { db.close(); }
+        }""", {"backup":backup, "rev":restored["revision"]})
+        self.assertEqual(results, [1, "This is not a supported Moj fitness backup.",
+                                  "Saved data has an unsupported format.", "Saved data has an unsupported format."])
+        self.assertEqual(self.snapshot(), restored)
+        self.back_from_history()
+        self.menu("catalog")
+        for name in ["Hip Thrust", "Glute Bridge Machine"]:
+            panel = self.open_custom_management(name)
+            panel.get_by_label("Reference", exact=True).select_option("")
+            panel.get_by_role("button", name="Save reference").click()
+            expect(self.page.get_by_role("button", name="Guide for " + name, exact=True)).to_have_count(0)
+        self.assertEqual(self.snapshot()["data"], data)
+        self.page.locator("#nav-back").click()
+        self.menu("backup")
+        with self.page.expect_download() as download:
+            self.page.locator("#export").click()
+        self.assertEqual(json.loads(download.value.path().read_bytes())["schemaVersion"], 2)
+
+    def test_unknown_reference_and_failed_or_stale_reference_save(self):
+        self.open()
+        data = self.custom_fixture()
+        data["customExercises"][0]["reference"] = {"kind":"offline", "guideId":"future-guide"}
+        self.seed(data)
+        before = self.snapshot()
+        self.menu("catalog")
+        self.page.get_by_role("button", name="Guide for Hip Thrust").click()
+        expect(self.page.locator("#guide-content")).to_contain_text("unavailable")
+        self.page.locator("#guide-close").click()
+        panel = self.open_custom_management("Hip Thrust")
+        select = panel.get_by_label("Reference", exact=True)
+        expect(select).to_have_value("unavailable")
+        select.select_option("external")
+        url = panel.get_by_label("HTTPS link", exact=True)
+        url.fill("https://example.test/movement")
+        self.page.evaluate("""() => {
+            const original = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function(...args) {
+                this.transaction.abort();
+                IDBObjectStore.prototype.put = original;
+            };
+        }""")
+        save = panel.get_by_role("button", name="Save reference")
+        save.click()
+        expect(self.page.locator("#message")).to_contain_text("existing saved data is unchanged")
+        self.assertEqual(self.snapshot(), before)
+        expect(url).to_have_value("https://example.test/movement")
+        other = self.context.new_page()
+        other.goto(self.url)
+        other.locator("#menu-toggle").click()
+        other.locator('#menu [data-page="catalog"]').click()
+        other.get_by_role("button", name="Pin Leg Extension", exact=True).click()
+        expect(other.get_by_role("button", name="Unpin Leg Extension")).to_be_visible()
+        newer = self.snapshot()
+        save.click()
+        expect(self.page.locator("#message")).to_contain_text("another tab")
+        expect(url).to_have_value("https://example.test/movement")
+        self.assertEqual(self.snapshot(), newer)
+
+    def test_v8_update_with_missing_image_then_retry_keeps_old_draft(self):
+        baseline = "96afa60e7f3009d4f9573c971b3900eda3f77d18"
+        names = ["index.html","styles.css","app.mjs","model.mjs","storage.mjs","sw.js","manifest.webmanifest"]
+        Handler.legacy_files = {name:subprocess.check_output(["git","show",baseline+":"+name], cwd=ROOT) for name in names}
+        self.addCleanup(setattr, Handler, "legacy_files", None)
+        self.addCleanup(setattr, Handler, "failed_path", None)
+        self.open()
+        self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        self.page.reload()
+        self.page.wait_for_function("!!navigator.serviceWorker.controller")
+        self.add_leg_press().locator("input").first.fill("3")
+        self.confirm_exercise()
+        Handler.legacy_files = None
+        Handler.failed_path = "guides/repdb/seated-db-press-peak.webp"
+        state = self.page.evaluate("""async () => {
+            const r = await navigator.serviceWorker.getRegistration();
+            const failure = new Promise(resolve => r.addEventListener('updatefound', () => {
+                const w = r.installing;
+                w.addEventListener('statechange', () => {
+                    if (w.state === 'redundant' || w.state === 'installed') resolve(w.state);
+                });
+            }, {once:true}));
+            await r.update();
+            return failure;
+        }""")
+        self.assertEqual(state, "redundant")
+        self.assertIn("moj-fitness-shell-v8", self.page.evaluate("caches.keys()"))
+        expect(self.page.locator("#selected")).to_contain_text("3 sets")
+        Handler.failed_path = None
+        self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
+        self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
+        expect(self.page.locator("#selected")).to_contain_text("3 sets")
+        self.page.locator("#save").click()
+        expect(self.page.locator("#history")).to_be_visible()
+        saved = self.snapshot()
+        self.page.close()
+        self.page = self.context.new_page()
+        self.wait_for_cache_removal("moj-fitness-shell-v8")
+        self.context.set_offline(True)
+        self.page.goto(self.url)
+        self.assertEqual(self.snapshot(), saved)
+        self.menu("catalog")
+        self.page.get_by_role("button", name="Guide for Leg Press").click()
+        self.page.wait_for_function("document.querySelector('#guide img')?.naturalWidth === 512")
 
 
 if __name__ == "__main__":

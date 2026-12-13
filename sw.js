@@ -1,9 +1,13 @@
 // Change this version whenever an app-shell asset changes.
 const PREFIX = 'moj-fitness-';
-const CACHE = PREFIX + 'shell-v8';
+const CACHE = PREFIX + 'shell-v8-guide';
 const base = new URL(self.registration.scope);
 const shellFiles = [
   'index.html', 'styles.css', 'app.mjs', 'model.mjs', 'storage.mjs', 'manifest.webmanifest',
+  'guides.mjs',
+  ...['seated-db-press', 'machine-reverse-fly', 'tricep-pushdown', 'plate-loaded-glute-drive',
+    'hammer-curl', 'leg-press', 'pec-deck'].flatMap(id =>
+    ['start', 'peak'].map(phase => 'guides/repdb/' + id + '-' + phase + '.webp')),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png'
 ];
 const shellUrls = new Map(shellFiles.map(path => [new URL(path, base).href, path]));
