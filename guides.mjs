@@ -15,8 +15,47 @@ export const offlineGuides = [
   {id:'pec-deck', exerciseId:'pec-deck', name:'Pec Deck',
     start:'Back against the pad, handles apart.', peak:'Handles together in front of the chest.'}
 ];
+const repdbGuide = slug => 'https://exercise-dataset.com/exercise/' + slug + '/';
+// References are keyed by stable built-in IDs and are never stored in a workout or backup.
+const externalGuides = new Map([
+  ['leg-extension', repdbGuide('leg-extension')],
+  ['seated-leg-curl', repdbGuide('seated-leg-curl')],
+  ['hip-abductor', repdbGuide('hip-abduction')],
+  ['hip-adductor', 'https://www.strengthlog.com/hip-adduction-machine/'],
+  ['calf-raise', repdbGuide('bodyweight-calf-raise')],
+  ['goblet-squat', repdbGuide('db-goblet-squat')],
+  ['cable-glute-kickback', repdbGuide('cable-kickback')],
+  ['frog-pumps', 'https://www.strengthlog.com/frog-pumps/'],
+  ['lat-pulldown', 'https://www.strengthlog.com/lat-pulldown-with-pronated-grip/'],
+  ['seated-cable-row', repdbGuide('seated-cable-row')],
+  ['dumbbell-row', repdbGuide('single-arm-db-row')],
+  ['back-extension', repdbGuide('machine-back-extension')],
+  ['assisted-pull-up', 'https://www.strengthlog.com/assisted-pull-up/'],
+  ['machine-chest-press', repdbGuide('chest-press-machine')],
+  ['dumbbell-bench-press', repdbGuide('db-bench-press')],
+  ['incline-dumbbell-bench-press', 'https://www.strengthlog.com/dumbbell-incline-press/'],
+  ['push-up', repdbGuide('push-up')],
+  ['machine-shoulder-press', repdbGuide('machine-shoulder-press')],
+  ['dumbbell-lateral-raise', repdbGuide('lateral-raise')],
+  ['dumbbell-curl', repdbGuide('bicep-curl')],
+  ['cable-curl', repdbGuide('cable-curl')],
+  ['overhead-cable-triceps-extension', repdbGuide('cable-overhead-tricep-extension')],
+  ['ab-crunch-machine', repdbGuide('machine-seated-crunch')],
+  ['cable-crunch', repdbGuide('cable-crunch')],
+  ['plank', repdbGuide('plank')],
+  ['dead-bug', repdbGuide('dead-bug')],
+  // University of Guelph's illustrated treadmill slide covers walking, jogging and running.
+  ['treadmill', 'https://www.uoguelph.ca/wellnessatwork/system/files/Slides%20Safely%20and%20Sustainably%20Increase%20Your%20Acitivity%20Levels.pdf#page=23'],
+  ['stationary-bike', repdbGuide('stationary-bike')],
+  ['elliptical', repdbGuide('elliptical-trainer')],
+  ['rowing-machine', repdbGuide('rowing-machine')],
+  ['stair-climber', repdbGuide('stair-climber')]
+]);
+
 export const hipThrustUrl = 'https://www.muscleandstrength.com/exercises/bodyweight-hip-thrust';
 export function exerciseReference(exercise) {
   const builtIn = offlineGuides.find(guide => guide.exerciseId === exercise.id);
-  return builtIn ? {kind:'offline', guideId:builtIn.id} : exercise.reference;
+  if (builtIn) return {kind:'offline', guideId:builtIn.id};
+  const url = externalGuides.get(exercise.id);
+  return url ? {kind:'external', url} : exercise.reference;
 }
