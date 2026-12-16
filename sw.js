@@ -1,6 +1,6 @@
 // Change this version whenever an app-shell asset changes.
 const PREFIX = 'moj-fitness-';
-const CACHE = PREFIX + 'shell-v8-guide';
+const CACHE = PREFIX + 'shell-v8-catalog-guides';
 const base = new URL(self.registration.scope);
 const shellFiles = [
   'index.html', 'styles.css', 'app.mjs', 'model.mjs', 'storage.mjs', 'manifest.webmanifest',

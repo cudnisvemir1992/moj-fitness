@@ -28,7 +28,7 @@ python -m unittest discover -s tests -p 'test_browser.py' -v
 
 ## Exercise Guide
 
-Exercise catalog offers starting and finishing illustrations for exercises with a local guide.
+Every built-in exercise has a Guide in Exercise catalog. Local guides show starting and finishing illustrations. External guides show a link when online and a connection message when offline. The app opens the external source only when you tap its link.
 [Exercise data by RepDB (repdb.co)](https://repdb.co) · [Free Tier License v1.0](https://github.com/RepDB/exercise-dataset/blob/main/LICENSE-DATA.md).
 The 14 original 512 × 512 WebP files come from `https://exercise-dataset.com/images/flat/<filename>`.
 File names and SHA-256 checksums are listed in [the asset manifest](guides/repdb/SHA256SUMS).

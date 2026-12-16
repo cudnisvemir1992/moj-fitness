@@ -376,7 +376,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v8-guide", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-catalog-guides", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -622,7 +622,7 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v8-guide",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-catalog-guides",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
         elif old_version == 6:
@@ -644,7 +644,7 @@ class BrowserTests(unittest.TestCase):
         self.wait_for_cache_removal(old_cache)
         self.page.on("pageerror",lambda error:self.errors.append(str(error)))
         self.clock(2030,1,31,23,58)
-        self.page.goto(self.url)
+        self.page.goto(self.url + "?after-upgrade=1")
         expect(self.page.locator("#selected")).to_contain_text("122,5 kg")
         expect(self.page.locator("#add-confirm")).to_have_count(1)
         expect(self.page.locator("#add-all")).to_have_count(1)
@@ -666,8 +666,14 @@ class BrowserTests(unittest.TestCase):
     def wait_for_cache_removal(self, old_cache):
         # A same-origin document can observe cache activation without starting
         # the app or executing inside a worker that is about to be retired.
-        self.page.goto(self.url + "manifest.webmanifest")
-        self.page.wait_for_function("key => caches.has(key).then(present => !present)", arg=old_cache)
+        probe = self.url + "cache-activation-probe"
+        self.page.route(probe, lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+        self.page.goto(probe, wait_until="domcontentloaded")
+        self.page.wait_for_function("""async key => {
+            const registration = await navigator.serviceWorker.getRegistration();
+            return registration?.active?.state === 'activated' &&
+                !registration.waiting && !(await caches.has(key));
+        }""", arg=old_cache)
 
     def test_cache_update_waits_for_old_client_and_keeps_data(self):
         self.verify_cache_upgrade("0abb0a5cfc8af7c48c6dbed185a0f682e817067c", 5)
@@ -1632,6 +1638,65 @@ class BrowserTests(unittest.TestCase):
         self.menu("catalog")
         self.page.get_by_role("button", name="Guide for Leg Press").click()
         self.page.wait_for_function("document.querySelector('#guide img')?.naturalWidth === 512")
+
+
+    def test_external_catalog_links_after_upgrade_from_production(self):
+        baseline = "fbc09f0b74b5b3a679396d321f316d6da672d941"
+        # Only these two app files differ from production. The old worker
+        # installs against the same shell and original offline illustrations.
+        Handler.legacy_files = {name:subprocess.check_output(
+            ["git", "show", baseline + ":" + name], cwd=ROOT) for name in ["guides.mjs", "sw.js"]}
+        self.addCleanup(setattr, Handler, "legacy_files", None)
+        self.open(320)
+        data = self.custom_fixture()
+        data["customExercises"][0]["reference"] = {
+            "kind":"external", "url":"https://www.muscleandstrength.com/exercises/bodyweight-hip-thrust"}
+        self.seed(data)
+        self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        self.page.reload()
+        self.page.wait_for_function("!!navigator.serviceWorker.controller")
+        saved = self.snapshot()
+        self.assertEqual(saved["schemaVersion"], 2)
+        self.menu("catalog")
+        self.catalog_category("Legs")
+        opener = self.page.get_by_role("button", name="Guide for Calf Raise", exact=True)
+        expect(opener).to_have_count(0)
+        expect(self.page.get_by_role("button", name="Guide for Leg Press", exact=True)).to_be_visible()
+
+        Handler.legacy_files = None
+        self.page.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)")
+        self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r => !!r.waiting)")
+        expect(opener).to_have_count(0)
+        self.assertEqual(self.snapshot(), saved)
+        self.page.close()
+        self.page = self.context.new_page()
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.wait_for_cache_removal("moj-fitness-shell-v8-guide")
+        self.context.set_offline(True)
+        self.page.goto(self.url + "?after-upgrade=1")
+        self.assertEqual(self.snapshot(), saved)
+        self.menu("catalog")
+        self.catalog_category("Legs")
+        self.page.get_by_role("button", name="Guide for Calf Raise", exact=True).click()
+        content = self.page.locator("#guide-content")
+        expect(content).to_contain_text("Offline. Connect to open the guide on exercise-dataset.com.")
+        expect(content.locator("a, img")).to_have_count(0)
+        self.screenshot("guide-external-offline", 320)
+
+        requests = []
+        self.context.route("https://exercise-dataset.com/**",
+                           lambda route: (requests.append(route.request.url), route.fulfill(body="Synthetic guide page")))
+        self.context.set_offline(False)
+        link = content.get_by_role("link", name="Open guide on exercise-dataset.com")
+        target = "https://exercise-dataset.com/exercise/bodyweight-calf-raise/"
+        expect(link).to_have_attribute("href", target)
+        expect(content.locator("img")).to_have_count(0)
+        self.assertEqual(requests, [])
+        with self.context.expect_page() as popup:
+            link.click()
+        popup.value.wait_for_load_state()
+        self.assertEqual(requests, [target])
+        self.assertEqual(self.snapshot(), saved)
 
 
 if __name__ == "__main__":
