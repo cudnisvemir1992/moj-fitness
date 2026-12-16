@@ -376,7 +376,7 @@ class BrowserTests(unittest.TestCase):
         if not self.page.evaluate("!!navigator.serviceWorker.controller"):
             self.page.reload()
         self.page.wait_for_function("!!navigator.serviceWorker.controller")
-        self.assertIn("moj-fitness-shell-v8-catalog-guides", self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-add-guide", self.page.evaluate("caches.keys()"))
         self.context.set_offline(True)
         self.page.reload()
         self.selected_date("2030-02-01")
@@ -622,7 +622,7 @@ class BrowserTests(unittest.TestCase):
         self.page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
         self.page.wait_for_function("navigator.serviceWorker.getRegistration().then(r=>!!r.waiting)")
         self.assertIn(old_cache,self.page.evaluate("caches.keys()"))
-        self.assertIn("moj-fitness-shell-v8-catalog-guides",self.page.evaluate("caches.keys()"))
+        self.assertIn("moj-fitness-shell-v8-add-guide",self.page.evaluate("caches.keys()"))
         if old_version == 5:
             expect(self.page.locator("#library")).to_have_count(1)
         elif old_version == 6:
@@ -694,7 +694,7 @@ class BrowserTests(unittest.TestCase):
     def test_upgrade_from_v72_keeps_legacy_custom_and_browses_glutes_offline(self):
         self.verify_cache_upgrade("4b28017900b3578df45aea590408a4c0a15060fb", "7.2")
         self.page.locator("#add-categories").get_by_role("button",name="Glutes",exact=True).click()
-        expect(self.page.locator("#choices button")).to_have_count(2)
+        expect(self.page.locator("#choices .choice")).to_have_count(2)
         expect(self.page.get_by_role("button",name="Select Cable Glute Kickback",exact=True)).to_be_visible()
         expect(self.page.get_by_role("button",name="Select Frog Pumps",exact=True)).to_be_visible()
         self.assertEqual(self.snapshot()["data"]["customExercises"][0]["categoryId"],"legs")
@@ -794,7 +794,7 @@ class BrowserTests(unittest.TestCase):
         self.page.locator("#add-exercise").click()
         self.page.locator("#add-all").click()
         self.page.locator("#add-categories").get_by_role("button",name="Glutes",exact=True).click()
-        expect(self.page.locator("#choices button")).to_have_count(2)
+        expect(self.page.locator("#choices .choice")).to_have_count(2)
         for i,name in enumerate(("Cable Glute Kickback","Frog Pumps")):
             if i:
                 self.page.locator("#add-exercise").click()
@@ -1180,6 +1180,76 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#selected")).to_contain_text("Leg Extension")
         expect(self.page.locator("#selected")).to_contain_text("3 × 12 · 17,5 kg")
 
+    def test_mobile_picker_guide_preserves_selection_mode_and_search(self):
+        for width in (320, 360, 390):
+            with self.subTest(width=width):
+                self.open(width)
+                self.seed({"workouts": [], "customExercises": [], "pinnedIds": ["leg-press"]})
+                before = self.snapshot()
+                self.page.locator("#add-exercise").tap()
+                picker = self.page.locator("#add")
+                guide = picker.get_by_role("button", name="Guide for Leg Press", exact=True)
+                select = picker.get_by_role("button", name="Select Leg Press", exact=True)
+                confirm = self.page.locator("#add-confirm")
+                dialog = self.page.locator("#guide")
+
+                guide.tap()
+                expect(dialog.locator("h2")).to_have_text("Leg Press")
+                self.page.wait_for_function("""() => {
+                    const images = document.querySelectorAll('#guide img');
+                    return images.length === 2 && [...images].every(image => image.naturalWidth === 512);
+                }""")
+                self.page.locator("#guide-close").tap()
+                expect(dialog).to_be_hidden()
+                expect(guide).to_be_focused()
+                expect(confirm).to_be_disabled()
+                expect(select).to_have_attribute("aria-pressed", "false")
+                expect(self.page.locator("#add-favorites")).to_have_attribute("aria-pressed", "true")
+
+                self.page.locator("#add-all").tap()
+                self.page.locator("#search").fill("Leg")
+                self.screenshot("picker-guide-search", width)
+                select.locator(".radio-mark").tap()
+                expect(dialog).to_be_hidden()
+                expect(select).to_have_attribute("aria-pressed", "true")
+                expect(confirm).to_be_enabled()
+
+                external = picker.get_by_role("button", name="Guide for Leg Extension", exact=True)
+                other = picker.get_by_role("button", name="Select Leg Extension", exact=True)
+                requests = []
+                self.context.route("https://exercise-dataset.com/**",
+                                   lambda route: (requests.append(route.request.url), route.fulfill(body="Exercise guide")))
+                self.context.set_offline(True)
+                self.page.wait_for_function("!navigator.onLine")
+                external.tap()
+                expect(dialog.locator("#guide-content")).to_contain_text("Offline. Connect to open the guide")
+                expect(dialog.locator("img, a")).to_have_count(0)
+                self.page.go_back()
+                expect(external).to_be_focused()
+                self.page.go_forward()
+                expect(dialog.locator("h2")).to_have_text("Leg Extension")
+                self.context.set_offline(False)
+                link = dialog.get_by_role("link", name="Open guide on exercise-dataset.com")
+                target = "https://exercise-dataset.com/exercise/leg-extension/"
+                expect(link).to_have_attribute("href", target)
+                self.assertEqual(requests, [])
+                with self.context.expect_page() as popup:
+                    link.tap()
+                popup.value.wait_for_load_state()
+                self.assertEqual(requests, [target])
+                popup.value.close()
+                self.page.keyboard.press("Escape")
+                expect(external).to_be_focused()
+                expect(self.page.locator("#search")).to_have_value("Leg")
+                expect(self.page.locator("#add-all")).to_have_attribute("aria-pressed", "true")
+                expect(other).to_have_attribute("aria-pressed", "false")
+                expect(select).to_have_attribute("aria-pressed", "true")
+                expect(self.page.locator("#selected li")).to_have_count(0)
+                self.assertEqual(self.snapshot(), before)
+                confirm.tap()
+                expect(self.page.locator("#exercise-title")).to_have_text("Leg Press")
+                self.context.close()
+
     def test_picker_categories_global_partial_search_cancel_and_duplicates(self):
         self.open(360)
         self.seed({"workouts":[],"pinnedIds":["leg-press"],
@@ -1446,9 +1516,13 @@ class BrowserTests(unittest.TestCase):
         self.seed(data)
         self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
         self.page.close()
-        self.context.set_offline(True)
         self.page = self.context.new_page()
+        self.context.set_offline(True)
         self.page.goto(self.url)
+        # Reapply offline after navigation so the new renderer reports it.
+        self.context.set_offline(False)
+        self.context.set_offline(True)
+        self.page.wait_for_function("!navigator.onLine")
         self.menu("catalog")
         for name in ["Dumbbell Shoulder Press", "Reverse Pec Deck", "Cable Triceps Pushdown", "Glute Bridge Machine",
                      "Hammer Curl", "Leg Press", "Pec Deck"]:
@@ -1642,10 +1716,10 @@ class BrowserTests(unittest.TestCase):
 
     def test_external_catalog_links_after_upgrade_from_production(self):
         baseline = "fbc09f0b74b5b3a679396d321f316d6da672d941"
-        # Only these two app files differ from production. The old worker
-        # installs against the same shell and original offline illustrations.
+        # The old worker installs against its original app code and shared illustrations.
         Handler.legacy_files = {name:subprocess.check_output(
-            ["git", "show", baseline + ":" + name], cwd=ROOT) for name in ["guides.mjs", "sw.js"]}
+            ["git", "show", baseline + ":" + name], cwd=ROOT)
+            for name in ["app.mjs", "styles.css", "guides.mjs", "sw.js"]}
         self.addCleanup(setattr, Handler, "legacy_files", None)
         self.open(320)
         data = self.custom_fixture()
@@ -1674,6 +1748,10 @@ class BrowserTests(unittest.TestCase):
         self.wait_for_cache_removal("moj-fitness-shell-v8-guide")
         self.context.set_offline(True)
         self.page.goto(self.url + "?after-upgrade=1")
+        # Reapply offline after navigation so the new renderer reports it.
+        self.context.set_offline(False)
+        self.context.set_offline(True)
+        self.page.wait_for_function("!navigator.onLine")
         self.assertEqual(self.snapshot(), saved)
         self.menu("catalog")
         self.catalog_category("Legs")

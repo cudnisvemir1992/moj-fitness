@@ -67,6 +67,7 @@ function menuOpen(open) {
   aria(menuToggle, 'expanded', open);
 }
 const titles = {workout:'Moj fitness', editor:'Edit exercise', add:'Add exercise', catalog:'Exercise catalog', history:'History', backup:'Backup & restore'};
+const guideLists = new Map([['add', 'choices'], ['catalog', 'catalog-list']]);
 const navSession = crypto.randomUUID();
 let route = {session: navSession, page:'workout', depth:0};
 let navigating = false;
@@ -139,9 +140,10 @@ function clearEditor() {
 }
 window.addEventListener('popstate', event => {
   const target = event.state;
+  const guideList = guideLists.get(target?.page);
   if (guideDialog.open) {
     guideDialog.close();
-    if (target?.session === navSession && target.page === 'catalog' && !target.guide) {
+    if (target?.session === navSession && target.page === route.page && !target.guide) {
       route = target;
       navigating = false;
       allowInteraction();
@@ -149,14 +151,14 @@ window.addEventListener('popstate', event => {
       return;
     }
   }
-  if (target?.session === navSession && target.page === 'catalog' && target.guide) {
+  if (target?.session === navSession && guideList && target.guide) {
     const exercise = allExercises(snapshot.data).find(item => item.id === target.guide);
     if (exercise && exerciseReference(exercise)) {
       route = target;
       navigating = false;
       allowInteraction();
-      if (shownPage !== 'catalog') show('catalog');
-      displayGuide(exercise, byId('catalog-list').querySelector('[data-guide-for="' + exercise.id + '"]'));
+      if (shownPage !== target.page) show(target.page);
+      displayGuide(exercise, byId(guideList).querySelector('[data-guide-for="' + exercise.id + '"]'));
       return;
     }
   }
@@ -423,7 +425,7 @@ function renderChoices() {
   title.classList.toggle('visually-hidden', !query);
   if (!list.some(exercise => exercise.id === chosenId && !included.has(chosenId))) chosenId = '';
   const rows = list.map(exercise => {
-    const row = element('li');
+    const row = element('li', null, 'choice-row');
     const already = included.has(exercise.id);
     const select = button('', 'choice', 'Select ' + exercise.name + (already ? ' (already added)' : ''));
     select.disabled = already;
@@ -435,6 +437,8 @@ function renderChoices() {
     select.append(copy, mark);
     select.addEventListener('click', () => { chosenId = exercise.id; renderChoices(); byId('choices').querySelector('[aria-pressed="true"]')?.focus({preventScroll:true}); });
     row.append(select);
+    const guide = guideButton(exercise);
+    if (guide) row.append(guide);
     return row;
   });
   byId('choices').replaceChildren(...rows);
@@ -451,6 +455,13 @@ function beginAdd() {
 }
 const guideDialog = byId('guide');
 let guideOpener;
+function guideButton(exercise) {
+  if (!exerciseReference(exercise)) return null;
+  const guide = button('Guide', 'link', 'Guide for ' + exercise.name);
+  guide.dataset.guideFor = exercise.id;
+  guide.addEventListener('click', () => openGuide(exercise, guide));
+  return guide;
+}
 function guideLink(text, href) {
   const link = element('a', text);
   link.href = href;
@@ -523,12 +534,8 @@ function renderCatalog() {
     star.dataset.exerciseId = exercise.id;
     star.addEventListener('click', () => pin(exercise.id));
     row.append(element('span', exercise.name), star);
-    if (exerciseReference(exercise)) {
-      const guide = button('Guide', 'link', 'Guide for ' + exercise.name);
-      guide.dataset.guideFor = exercise.id;
-      guide.addEventListener('click', () => openGuide(exercise, guide));
-      row.insertBefore(guide, star);
-    }
+    const guide = guideButton(exercise);
+    if (guide) row.insertBefore(guide, star);
     if (snapshot.data.customExercises.some(item => item.id === exercise.id)) {
       row.classList.add('custom-row');
       row.append(customManagement(exercise));
